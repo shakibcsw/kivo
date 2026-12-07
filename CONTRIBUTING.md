@@ -23,10 +23,11 @@ kivo/
 │   ├── desktop/           # Electron 30 + Vite + React 19 App
 │   ├── mobile/            # Expo SDK 57 + React Native App
 │   └── api/               # Express 5 REST API (PostgreSQL, Gemini AI, S3 Storage)
-└── packages/
-    ├── ui/                # Shared 60+ shadcn UI components (@repo/ui)
-    ├── typescript-config/ # TypeScript shared configs (@repo/typescript-config)
-    └── eslint-config/     # ESLint shared configs (@repo/eslint-config)
+├── packages/
+│   ├── ui/                # Shared 60+ shadcn UI & Tiptap components (@repo/ui)
+│   ├── typescript-config/ # TypeScript shared configs (@repo/typescript-config)
+│   └── eslint-config/     # ESLint shared configs (@repo/eslint-config)
+└── scripts/               # Windows Android CMake MAX_PATH patch & ADB helpers
 ```
 
 ---

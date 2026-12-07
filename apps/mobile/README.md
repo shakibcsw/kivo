@@ -1,56 +1,55 @@
-# Welcome to your Expo app 👋
+# Kivo Mobile App
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+The cross-platform mobile client for **Kivo** (iOS, Android, and Expo Web), built with **Expo SDK 57**, **React Native 0.86**, **Expo Router**, and **TenTap** rich-text editing.
 
-## Get started
+---
 
-1. Install dependencies
+## 🛠️ Tech Stack
 
-   ```bash
-   npm install
-   ```
+- **Framework**: Expo SDK 57, React Native 0.86, React 19, Expo Router (typed routes + React Compiler enabled)
+- **Rich-Text Editor**: `@10play/tentap-editor` (Tiptap/ProseMirror bridge for React Native) with `react-native-keyboard-controller`
+- **Authentication**: `@react-native-google-signin/google-signin` integrated with `apps/api` (`/api/auth/mobile/google`)
+- **UI & System Integration**: `expo-image`, `expo-glass-effect`, `expo-navigation-bar`, `expo-system-ui`, `react-native-reanimated`, automatic light/dark theme sync
 
-2. Start the app
+---
 
-   ```bash
-   npx expo start
-   ```
+## 📱 App Screens (`src/app/`)
 
-In the output, you'll find options to open the app in a
+- `index.tsx` — Entry & Google Sign-In screen
+- `home.tsx` — Authenticated user home screen and workspace navigation
+- `editor.tsx` — Full-screen distraction-free TenTap rich-text document editor with formatting toolbar
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+---
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## 💻 Development
 
 ```bash
-npm run reset-project
+# Start Expo Metro bundler
+pnpm --filter mobile start
+
+# Run on Android
+pnpm --filter mobile android
+
+# Run on iOS
+pnpm --filter mobile ios
+
+# Run on Web
+pnpm --filter mobile web
+
+# Lint & typecheck
+pnpm --filter mobile lint
+pnpm --filter mobile check-types
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+### Windows Android C++ / CMake Note
 
-### Other setup steps
+On Windows, React Native's autolinked native modules can hit the 260-character `MAX_PATH` limit in Ninja/CMake. This repository automatically runs `scripts/patch-windows-cmake.mjs` on `pnpm install` (`postinstall`), or you can run it manually:
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+pnpm --filter mobile fix:android
+# Or from repo root:
+pnpm fix:android
+pnpm clean:android
+```
 
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+See [scripts/README.md](../../scripts/README.md) for details.

@@ -1,30 +1,38 @@
-# React + TypeScript + Vite
+# Kivo Desktop Client
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The native cross-platform desktop application for **Kivo** (Windows, macOS, Linux), built with **Electron 30**, **Vite 5**, **React 19**, **Tailwind CSS v4**, and **`@repo/ui`**.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## 🛠️ Tech Stack
 
-## Expanding the ESLint configuration
+- **Runtime & Bundler**: Electron 30, `vite-plugin-electron`, Vite 5, `electron-builder`
+- **UI**: React 19, Tailwind CSS v4, `@repo/ui` (`PageView`, `ChatView`, `PageTree`, Tiptap editor), Lucide Icons
+- **Updates**: `electron-updater` configured for GitHub Releases (`shakibcsw/kivo`)
 
-If you are developing a production application, we recommend updating the configuration to enable type aware lint rules:
+---
 
-- Configure the top-level `parserOptions` property like this:
+## ✨ Desktop-Specific Features
 
-```js
-export default {
-  // other rules...
-  parserOptions: {
-    ecmaVersion: 'latest',
-    sourceType: 'module',
-    project: ['./tsconfig.json', './tsconfig.node.json'],
-    tsconfigRootDir: __dirname,
-  },
-}
+- **Native OAuth Flow**: Registers the `kivo://` custom protocol handler (`com.kivo.workspace`) and spawns a temporary local HTTP loopback server in `electron/main.ts` to receive Google OAuth tokens cleanly and forward them to the renderer via IPC (`auth:success`).
+- **Single-Instance Lock**: Focuses the existing Kivo window and forwards `kivo://` deep links on Windows/macOS.
+- **Cross-Platform Packaging**: Configured in `electron-builder.json5` for Windows (`nsis` x64 installer), macOS (`dmg`), and Linux (`AppImage`), with automated release builds in `.github/workflows/release-desktop.yml`.
+
+---
+
+## 💻 Development & Packaging
+
+```bash
+# Start Vite + Electron in development mode
+pnpm --filter desktop dev
+
+# Typecheck & build renderer + main process
+pnpm --filter desktop build
+
+# Build & package native installers locally (into apps/desktop/release/)
+pnpm --filter desktop package
+
+# Lint & typecheck
+pnpm --filter desktop lint
+pnpm --filter desktop check-types
 ```
-
-- Replace `plugin:@typescript-eslint/recommended` to `plugin:@typescript-eslint/recommended-type-checked` or `plugin:@typescript-eslint/strict-type-checked`
-- Optionally add `plugin:@typescript-eslint/stylistic-type-checked`
-- Install [eslint-plugin-react](https://github.com/jsx-eslint/eslint-plugin-react) and add `plugin:react/recommended` & `plugin:react/jsx-runtime` to the `extends` list

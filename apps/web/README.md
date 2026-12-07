@@ -1,36 +1,51 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Kivo Web Application
 
-## Getting Started
+The web application for **Kivo** — combining the public product marketing site with the authenticated AI workspace for rich-text notes, nested pages, and Gemini AI chat. Built with **Next.js 16 (App Router)**, **React 19**, **Tailwind CSS v4**, and **`@repo/ui`**.
 
-First, run the development server:
+---
+
+## 🛠️ Tech Stack
+
+- **Framework**: Next.js 16 (App Router, `next-safe-action`, MDX)
+- **UI & Styling**: React 19, Tailwind CSS v4, `@repo/ui` (shadcn/ui primitives + Tiptap editor), Lucide Icons, `next-themes`
+- **Validation & Forms**: `react-hook-form`, `@hookform/resolvers`, `zod`
+- **Motion & Media**: `motion`, `embla-carousel-react`, `react-fast-marquee`
+
+---
+
+## 🗺️ Routes Overview
+
+### Public Marketing & Auth Routes
+
+- `/` — Landing page (Hero, Logos, Features, Resource Allocation, Testimonials, Pricing, FAQ)
+- `/about`, `/pricing`, `/faq`, `/contact`, `/privacy` — Product, pricing, support, and MDX privacy policy pages
+- `/login`, `/signup` — Google OAuth authentication views
+
+### Authenticated Workspace Routes
+
+- `/home` — Workspace home dashboard (`HomeDashboard`) with recent pages and quick actions
+- `/p/[pageId]` — Hierarchical rich-text document editor (`PageView` + Tiptap + inline AI + `AiSidebar`)
+- `/c`, `/c/[chatId]`, `/chats`, `/chats/[chatId]` — Dedicated Gemini AI workspace chat (`ChatView`) with streaming responses and clickable page action cards
+
+---
+
+## 💻 Development
+
+Make sure dependencies are installed from the monorepo root (`pnpm install`) and the backend API (`apps/api`) is running if testing authenticated workspace features.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# Start Next.js dev server on http://localhost:3000
+pnpm --filter web dev
+
+# Build for production
+pnpm --filter web build
+
+# Start production server
+pnpm --filter web start
+
+# Lint (zero warnings allowed)
+pnpm --filter web lint
+
+# Generate Next.js types and typecheck
+pnpm --filter web check-types
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
