@@ -20,3 +20,5 @@ allowBuilds:
   esbuild: true
   protobufjs: true
   unrs-resolver: true
+patchedDependencies:
+  fd-slicer@1.1.0: patches/fd-slicer@1.1.0.patch

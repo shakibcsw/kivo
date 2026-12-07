@@ -1,0 +1,72 @@
+diff --git a/.npmignore b/.npmignore
+deleted file mode 100644
+index ccc29308bb0adbf92dfb3f49bdc090b42a343df9..0000000000000000000000000000000000000000
+diff --git a/index.js b/index.js
+index 65d32a3ecb7d22329f5465cb2ef127f70e54be43..ef7badfb158f8901e5df414d9e3631c3c36140b5 100644
+--- a/index.js
++++ b/index.js
+@@ -78,7 +78,7 @@ FdSlicer.prototype.unref = function() {
+ 
+ util.inherits(ReadStream, Readable);
+ function ReadStream(context, options) {
+-  options = options || {};
++  options = Object.assign({}, options, { autoDestroy: false });
+   Readable.call(this, options);
+ 
+   this.context = context;
+@@ -88,30 +88,31 @@ function ReadStream(context, options) {
+   this.endOffset = options.end;
+   this.pos = this.start;
+   this.destroyed = false;
++  this._ended = false;
+ }
+ 
+ ReadStream.prototype._read = function(n) {
+   var self = this;
+-  if (self.destroyed) return;
++  if (self.destroyed || self._ended) return;
+ 
+   var toRead = Math.min(self._readableState.highWaterMark, n);
+   if (self.endOffset != null) {
+     toRead = Math.min(toRead, self.endOffset - self.pos);
+   }
+   if (toRead <= 0) {
+-    self.destroyed = true;
++    self._ended = true;
+     self.push(null);
+     self.context.unref();
+     return;
+   }
+   self.context.pend.go(function(cb) {
+-    if (self.destroyed) return cb();
++    if (self.destroyed || self._ended) return cb();
+     var buffer = new Buffer(toRead);
+     fs.read(self.context.fd, buffer, 0, toRead, self.pos, function(err, bytesRead) {
+       if (err) {
+         self.destroy(err);
+       } else if (bytesRead === 0) {
+-        self.destroyed = true;
++        self._ended = true;
+         self.push(null);
+         self.context.unref();
+       } else {
+@@ -125,10 +126,16 @@ ReadStream.prototype._read = function(n) {
+ 
+ ReadStream.prototype.destroy = function(err) {
+   if (this.destroyed) return;
+-  err = err || new Error("stream destroyed");
++  var wasEnded = this._ended;
+   this.destroyed = true;
+-  this.emit('error', err);
+-  this.context.unref();
++  this._ended = true;
++  if (!wasEnded) {
++    this.context.unref();
++    err = err || new Error("stream destroyed");
++  }
++  if (err) {
++    this.emit('error', err);
++  }
+ };
+ 
+ util.inherits(WriteStream, Writable);

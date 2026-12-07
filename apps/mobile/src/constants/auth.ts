@@ -1,19 +1,19 @@
 /**
  * Google OAuth Configuration constants for Kivo Mobile
  *
- * Client IDs provided for Google Cloud Project 575105233892:
+ * Client IDs provided for Google Cloud Project 425815966389:
  * - Web Client ID (backend / offline access / token verification):
- *   575105233892-phuq7q8ov0d3bu9qu2gvdeellaj144mh.apps.googleusercontent.com
- * - iOS Client ID (Native iOS bundle com.shakibcsw.kivo):
- *   575105233892-ggr5h6772q2f4oi1jqmn2sgg37kapmgj.apps.googleusercontent.com
- * - Android Client ID (Native Android package com.shakibcsw.kivo):
- *   575105233892-ldm0luvv29jifa5p5gr9te7gooddr6fv.apps.googleusercontent.com
+ *   425815966389-ukpdgb9ba35buqo47rlakfjueipa3ope.apps.googleusercontent.com
+ * - iOS Client ID:
+ *   425815966389-2464ge9ivk2rvlo4smkfnkrb2kboa9ef.apps.googleusercontent.com
+ * - Android Client ID:
+ *   425815966389-pb8drl52cjcdlud7u15ee8c7th4t4gvj.apps.googleusercontent.com
  */
 export const GOOGLE_AUTH_CONFIG = {
-  webClientId: '575105233892-phuq7q8ov0d3bu9qu2gvdeellaj144mh.apps.googleusercontent.com',
-  iosClientId: '575105233892-ggr5h6772q2f4oi1jqmn2sgg37kapmgj.apps.googleusercontent.com',
-  androidClientId: '575105233892-ldm0luvv29jifa5p5gr9te7gooddr6fv.apps.googleusercontent.com',
-  iosUrlScheme: 'com.googleusercontent.apps.575105233892-ggr5h6772q2f4oi1jqmn2sgg37kapmgj',
+  webClientId: '425815966389-ukpdgb9ba35buqo47rlakfjueipa3ope.apps.googleusercontent.com',
+  iosClientId: '425815966389-2464ge9ivk2rvlo4smkfnkrb2kboa9ef.apps.googleusercontent.com',
+  androidClientId: '425815966389-pb8drl52cjcdlud7u15ee8c7th4t4gvj.apps.googleusercontent.com',
+  iosUrlScheme: 'com.googleusercontent.apps.425815966389-2464ge9ivk2rvlo4smkfnkrb2kboa9ef',
   scopes: ['profile', 'email'],
   offlineAccess: true,
 } as const;

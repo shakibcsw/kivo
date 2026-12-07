@@ -12,7 +12,7 @@
         "light": "./assets/icons/icon.png",
         "dark": "./assets/icons/icon-dark.png"
       },
-      "bundleIdentifier": "com.shakibcsw.kivo"
+      "bundleIdentifier": "com.kivo.mobile"
     },
     "android": {
       "adaptiveIcon": {
@@ -25,7 +25,7 @@
         "color": "#ffffff"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.shakibcsw.kivo"
+      "package": "com.kivo.mobile"
     },
     "web": {
       "output": "static",
@@ -49,7 +49,7 @@
       [
         "@react-native-google-signin/google-signin",
         {
-          "iosUrlScheme": "com.googleusercontent.apps.575105233892-ggr5h6772q2f4oi1jqmn2sgg37kapmgj"
+          "iosUrlScheme": "com.googleusercontent.apps.425815966389-2464ge9ivk2rvlo4smkfnkrb2kboa9ef"
         }
       ]
     ],
