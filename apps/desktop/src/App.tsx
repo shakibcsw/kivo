@@ -6,13 +6,13 @@ import {
   Loader2,
   ExternalLink,
   Sparkles,
-  Plus,
   AlertCircle,
   FileText,
   Home,
 } from 'lucide-react';
 import { PageView } from '@repo/ui/components/page-view';
 import { ChatView } from '@repo/ui/components/chat-view';
+import { HomeDashboard } from '@repo/ui/components/home-dashboard';
 import { getPageIcon } from '@repo/ui/components/page-tree';
 import {
   PageItem,
@@ -24,11 +24,7 @@ import {
   updatePageInTree,
   deletePageFromTree,
 } from '@repo/ui/lib/page-api';
-import {
-  fetchAiChats,
-  deleteAiChat,
-  type ChatSummary,
-} from '@repo/ui/lib/ai-api';
+import { fetchAiChats, deleteAiChat, type ChatSummary } from '@repo/ui/lib/ai-api';
 
 export function App() {
   const [page, setPage] = useState<'login' | 'dashboard'>('login');
@@ -41,10 +37,55 @@ export function App() {
 
   // Real pages loaded from PostgreSQL API (Zero dummy data)
   const [pages, setPages] = useState<PageItem[]>([]);
+  const [recentPageVisits, setRecentPageVisits] = useState<{ id: string; visitedAt: string }[]>([]);
+  const [hasLoadedRecentPageVisits, setHasLoadedRecentPageVisits] = useState(false);
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [isLoadingPages, setIsLoadingPages] = useState<boolean>(true);
+  const recentPageVisitsKey = user?.id ? `kivo:recent-page-visits:${user.id}` : null;
+
+  useEffect(() => {
+    setHasLoadedRecentPageVisits(false);
+    setRecentPageVisits([]);
+    if (!recentPageVisitsKey) return;
+
+    try {
+      const saved = localStorage.getItem(recentPageVisitsKey);
+      const parsed = saved ? JSON.parse(saved) : [];
+      setRecentPageVisits(
+        Array.isArray(parsed)
+          ? parsed.filter(
+              (visit): visit is { id: string; visitedAt: string } =>
+                typeof visit?.id === 'string' && typeof visit?.visitedAt === 'string'
+            )
+          : []
+      );
+    } catch {
+      setRecentPageVisits([]);
+    } finally {
+      setHasLoadedRecentPageVisits(true);
+    }
+  }, [recentPageVisitsKey]);
+
+  useEffect(() => {
+    if (!recentPageVisitsKey || !hasLoadedRecentPageVisits || !selectedPageId) return;
+    setRecentPageVisits((current) =>
+      [
+        { id: selectedPageId, visitedAt: new Date().toISOString() },
+        ...current.filter((visit) => visit.id !== selectedPageId),
+      ].slice(0, 20)
+    );
+  }, [selectedPageId, recentPageVisitsKey, hasLoadedRecentPageVisits]);
+
+  useEffect(() => {
+    if (!recentPageVisitsKey || !hasLoadedRecentPageVisits) return;
+    try {
+      localStorage.setItem(recentPageVisitsKey, JSON.stringify(recentPageVisits));
+    } catch {
+      // Recent page history is a convenience and may be unavailable in restricted storage.
+    }
+  }, [recentPageVisits, recentPageVisitsKey, hasLoadedRecentPageVisits]);
 
   const [isDark, setIsDark] = useState(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
@@ -107,15 +148,9 @@ export function App() {
   const loadPages = useCallback(async () => {
     setIsLoadingPages(true);
     try {
-      const [data, chatsData] = await Promise.all([
-        fetchPagesFromApi(token),
-        fetchAiChats(token),
-      ]);
+      const [data, chatsData] = await Promise.all([fetchPagesFromApi(token), fetchAiChats(token)]);
       setPages(data);
       setChats(chatsData);
-      if (data.length > 0) {
-        setSelectedPageId((prev) => prev || data[0].id);
-      }
     } catch (err) {
       console.error('[Desktop] Failed to fetch workspace data from cloud:', err);
     } finally {
@@ -183,21 +218,13 @@ export function App() {
       try {
         const ok = await deletePageFromApi(id, token);
         if (ok) {
-          setPages((prev) => {
-            const next = deletePageFromTree(prev, id);
-            if (selectedPageId === id) {
-              const fallback = next.length > 0 ? next[0].id : null;
-              setSelectedPageId(fallback);
-              setActiveItem(fallback || 'home');
-            }
-            return next;
-          });
+          setPages((prev) => deletePageFromTree(prev, id));
         }
       } catch (err) {
         console.error('[Desktop] Failed to delete page:', err);
       }
     },
-    [token, selectedPageId]
+    [token]
   );
 
   // Update page in local tree when changed in PageView
@@ -211,15 +238,6 @@ export function App() {
       try {
         const fresh = await fetchPagesFromApi(token);
         setPages(fresh);
-
-        setSelectedPageId((curr) => {
-          if (!curr || !findPageById(fresh, curr)) {
-            const fallback = fresh.length > 0 && fresh[0] ? fresh[0].id : null;
-            setActiveItem(fallback || 'home');
-            return fallback;
-          }
-          return curr;
-        });
       } catch (err) {
         console.error('[Desktop] Failed to reload pages after AI actions:', err);
       }
@@ -232,22 +250,39 @@ export function App() {
     setActiveItem(pageItem.id);
   }, []);
 
-  const handleSelectItem = useCallback(
-    (item: string) => {
-      if (item === 'chat') {
-        setActiveItem('chat');
-      } else {
-        if (selectedPageId) {
-          setActiveItem(selectedPageId);
-        } else if (pages.length > 0 && pages[0]) {
-          setSelectedPageId(pages[0].id);
-          setActiveItem(pages[0].id);
-        } else {
-          setActiveItem('home');
+  const handleSelectItem = useCallback((item: string) => {
+    if (item === 'chat') {
+      setActiveItem('chat');
+    } else {
+      setSelectedPageId(null);
+      setActiveItem('home');
+    }
+  }, []);
+
+  const handleCreatePageWithTemplate = useCallback(
+    async (template: { title: string; icon?: string; content: string }) => {
+      try {
+        const created = await createPageInApi(
+          {
+            title: template.title,
+            parentId: null,
+            icon: template.icon || null,
+            coverImage: null,
+            quote: null,
+            content: template.content,
+          },
+          token
+        );
+        if (created) {
+          setPages((prev) => insertPageInTree(prev, created, null));
+          setSelectedPageId(created.id);
+          setActiveItem(created.id);
         }
+      } catch (err) {
+        console.error('[Desktop] Failed to create page with template:', err);
       }
     },
-    [pages, selectedPageId]
+    [token]
   );
 
   // Handle system theme updates
@@ -404,7 +439,11 @@ export function App() {
                   <Home className="size-3.5 text-gray-400 shrink-0" />
                 )}
                 <span className="text-xs font-medium">
-                  {activeItem === 'chat' ? 'Chat' : selectedPage?.title || 'Untitled'}
+                  {activeItem === 'chat'
+                    ? 'Chat'
+                    : activeItem === 'home'
+                      ? 'Home'
+                      : selectedPage?.title || 'Untitled'}
                 </span>
               </div>
 
@@ -455,36 +494,41 @@ export function App() {
                 <div className="flex-1 h-full flex items-center justify-center">
                   <Loader2 className="size-6 animate-spin text-[#0085FF]" />
                 </div>
+              ) : activeItem === 'home' ? (
+                <HomeDashboard
+                  user={user}
+                  pages={pages}
+                  recentPageVisits={recentPageVisits}
+                  onSelectPage={handleSelectPage}
+                  onCreatePageWithTemplate={handleCreatePageWithTemplate}
+                  isDark={isDark}
+                  fillHeight={false}
+                  isSidebarOpen={isSidebarOpen}
+                  onToggleSidebar={() => setIsSidebarOpen(true)}
+                  onOpenAi={handleCreateChat}
+                />
               ) : (
-                /* Zero Dummy Data - Clean Empty State */
                 <div
-                  className={`flex-1 h-full flex flex-col items-center justify-center p-8 text-center select-none ${
-                    isDark ? 'bg-[#191919]' : 'bg-[#ffffff]'
-                  }`}
+                  className={`flex flex-1 flex-col items-center justify-center p-8 text-center ${isDark ? 'bg-[#191919]' : 'bg-white'}`}
                 >
-                  <div className="max-w-md space-y-4">
-                    <div
-                      className={`size-14 rounded-2xl flex items-center justify-center mx-auto ${
-                        isDark ? 'bg-white/5 border border-white/10 text-gray-400' : 'bg-black/5 border border-black/10 text-gray-600'
-                      }`}
-                    >
-                      <FileText className="size-7" />
-                    </div>
-                    <h2 className={`text-xl font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>
-                      No pages yet
-                    </h2>
-                    <p className="text-xs text-gray-400 leading-relaxed">
-                      Your workspace is fresh and clean. Click below to add your first cloud page.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleCreatePage(null)}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-black font-medium text-xs shadow-md hover:bg-gray-100 transition-colors cursor-pointer"
-                    >
-                      <Plus className="size-4" />
-                      <span>Add a page</span>
-                    </button>
-                  </div>
+                  <FileText
+                    className={`mb-4 size-8 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}
+                  />
+                  <h2
+                    className={`text-lg font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}
+                  >
+                    This page isn’t available
+                  </h2>
+                  <p className="mt-2 max-w-sm text-sm leading-relaxed text-gray-500">
+                    It may have been deleted, or you may not have access to it.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectItem('home')}
+                    className={`mt-5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${isDark ? 'bg-white/[0.08] text-white hover:bg-white/[0.12]' : 'bg-black/[0.06] text-neutral-900 hover:bg-black/[0.1]'}`}
+                  >
+                    Go to Home
+                  </button>
                 </div>
               )}
             </div>
@@ -565,7 +609,8 @@ export function App() {
                         Waiting for browser sign-in...
                       </h3>
                       <p className="text-xs text-[#888888] leading-relaxed">
-                        A browser tab has been opened. Complete sign-in on the website to continue to your workspace.
+                        A browser tab has been opened. Complete sign-in on the website to continue
+                        to your workspace.
                       </p>
                     </div>
 

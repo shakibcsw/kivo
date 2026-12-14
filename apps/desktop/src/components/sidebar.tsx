@@ -340,13 +340,6 @@ export function DesktopSidebar({
                   <p className="text-xs text-[#8e8e8e] dark:text-[#787774] font-normal">
                     No chats yet
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onCreateChat?.()}
-                    className="mt-2 text-[11px] text-blue-500 hover:underline cursor-pointer"
-                  >
-                    Start an AI chat
-                  </button>
                 </div>
               )}
             </div>
