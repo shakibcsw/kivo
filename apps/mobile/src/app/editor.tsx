@@ -8,12 +8,12 @@ import {
   darkEditorTheme,
   defaultEditorTheme,
   useEditorBridge,
+  useEditorContent,
 } from '@10play/tentap-editor';
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useMemo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useMemo, useState } from 'react';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,35 +21,20 @@ import { ThemedView } from '@/components/themed-view';
 import { Colors } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { useColorScheme } from '@/hooks/use-color-scheme';
-
-const INITIAL_CONTENT = `
-<h2>✨ Kivo Document Editor</h2>
-<p>TenTap is a typed, customizable, and extendable rich text editor for React Native based on <b>Tiptap</b> and <b>ProseMirror</b>.</p>
-<p>You can format text with ease:</p>
-<ul>
-  <li><b>Bold</b>, <i>Italic</i>, <u>Underline</u>, and <s>Strike</s></li>
-  <li>Custom bullet points, numbered lists, and quotes</li>
-  <li>Code blocks and inline syntax formatting</li>
-</ul>
-<blockquote>"Simplicity is the soul of efficiency." – Austin Freeman</blockquote>
-<pre><code>// Enjoy full-screen distraction-free writing
-const app = 'Kivo';
-console.log('Ready!');</code></pre>
-`;
+import { fetchWorkspacePage, updateWorkspacePage } from '@/services/api-client';
 
 export default function EditorScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { pageId } = useLocalSearchParams<{ pageId?: string }>();
+  const { apiToken } = useAuth();
+  const [title, setTitle] = useState('Untitled');
+  const [loadedPageId, setLoadedPageId] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const colorScheme = useColorScheme();
   const themeKey = colorScheme === 'dark' ? 'dark' : 'light';
   const colors = Colors[themeKey];
   const isDark = themeKey === 'dark';
-
-  const handleSignOut = async () => {
-    await signOut();
-    router.replace('/');
-  };
 
   const editorTheme = useMemo(() => {
     const baseTheme = isDark ? darkEditorTheme : defaultEditorTheme;
@@ -207,7 +192,7 @@ export default function EditorScreen() {
   const editor = useEditorBridge({
     autofocus: true,
     avoidIosKeyboard: true,
-    initialContent: INITIAL_CONTENT,
+    initialContent: '<p></p>',
     theme: editorTheme,
     bridgeExtensions: [
       ...TenTapStartKit,
@@ -224,6 +209,57 @@ export default function EditorScreen() {
     ],
   });
 
+  const editorContent = useEditorContent(editor, { type: 'html', debounceInterval: 250 });
+
+  useEffect(() => {
+    if (!pageId || !apiToken) return;
+    let active = true;
+    fetchWorkspacePage(apiToken, pageId)
+      .then((page) => {
+        if (!active) return;
+        setTitle(page.title || 'Untitled');
+        editor.setContent(page.content || '<p></p>');
+        setLoadedPageId(page.id);
+      })
+      .catch((error: unknown) => {
+        if (active) setSaveState('error');
+        console.error('[Mobile] Could not load page:', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pageId, apiToken, editor]);
+
+  useEffect(() => {
+    if (!pageId || !apiToken || loadedPageId !== pageId) return;
+    const timer = setTimeout(async () => {
+      setSaveState('saving');
+      try {
+        await updateWorkspacePage(apiToken, pageId, { title });
+        setSaveState('saved');
+      } catch (error) {
+        setSaveState('error');
+        console.error('[Mobile] Could not save page title:', error);
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [title, pageId, apiToken, loadedPageId]);
+
+  useEffect(() => {
+    if (!pageId || !apiToken || loadedPageId !== pageId || editorContent === undefined) return;
+    const timer = setTimeout(async () => {
+      setSaveState('saving');
+      try {
+        await updateWorkspacePage(apiToken, pageId, { content: editorContent });
+        setSaveState('saved');
+      } catch (error) {
+        setSaveState('error');
+        console.error('[Mobile] Could not save page content:', error);
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [editorContent, pageId, apiToken, loadedPageId]);
+
   useEffect(() => {
     editor.injectCSS?.(customCSS);
   }, [customCSS, editor]);
@@ -236,44 +272,38 @@ export default function EditorScreen() {
           styles.headerBar,
           {
             backgroundColor: colors.toolbarBackground,
-            borderBottomColor: colors.border,
           },
         ]}
       >
         <TouchableOpacity
-          onPress={() => router.replace('/')}
+          onPress={() => router.replace('/home')}
           style={styles.headerButton}
           activeOpacity={0.7}
         >
-          <Ionicons name="arrow-back" size={20} color={colors.text} />
+          <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
 
-        <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-          {user ? `Workspace • ${user.name || user.email}` : 'Workspace'}
-        </Text>
+        <View style={styles.titleField}>
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Untitled"
+            placeholderTextColor={colors.textPlaceholder}
+            style={[styles.headerTitle, { color: colors.text }]}
+            numberOfLines={1}
+            selectTextOnFocus
+          />
+          <Text
+            style={[
+              styles.saveIndicator,
+              { color: saveState === 'error' ? '#ef4444' : colors.textSecondary },
+            ]}
+          >
+            {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Save failed' : 'Saved'}
+          </Text>
+        </View>
 
-        {user ? (
-          <TouchableOpacity
-            onPress={handleSignOut}
-            style={[styles.signOutButton, { backgroundColor: isDark ? '#2B2D31' : '#E4E5E9' }]}
-            activeOpacity={0.7}
-          >
-            {user.photo ? (
-              <Image source={{ uri: user.photo }} style={styles.userAvatar} />
-            ) : (
-              <Ionicons name="person-circle-outline" size={18} color={colors.text} />
-            )}
-            <Text style={[styles.signOutText, { color: colors.textSecondary }]}>Log out</Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            onPress={() => router.replace('/')}
-            style={[styles.signOutButton, { backgroundColor: isDark ? '#2B2D31' : '#E4E5E9' }]}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.signOutText, { color: colors.textSecondary }]}>Log in</Text>
-          </TouchableOpacity>
-        )}
+        <View style={styles.headerTrailingSpace} />
       </View>
 
       <View style={styles.editorContainer}>
@@ -309,34 +339,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerButton: {
     padding: 6,
     borderRadius: 8,
   },
   headerTitle: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 0,
     fontSize: 14,
     fontWeight: '600',
-    maxWidth: '55%',
   },
-  signOutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-  },
-  userAvatar: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-  },
-  signOutText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
+  titleField: { flex: 1, minWidth: 0 },
+  saveIndicator: { fontSize: 9, marginTop: -1 },
+  headerTrailingSpace: { width: 34 },
   editorContainer: {
     flex: 1,
     width: '100%',

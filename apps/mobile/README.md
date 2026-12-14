@@ -23,6 +23,10 @@ The cross-platform mobile client for **Kivo** (iOS, Android, and Expo Web), buil
 
 ## 💻 Development
 
+Set `EXPO_PUBLIC_API_URL` to the same API origin used by the Web app when
+pointing Mobile at a hosted or non-default backend. During Expo development,
+Mobile uses the Metro host with port `5000` when no URL is configured.
+
 ```bash
 # Start Expo Metro bundler
 pnpm --filter mobile start

@@ -14,6 +14,7 @@ export type AuthUser = User['user'];
 interface AuthContextValue {
   user: AuthUser | null;
   idToken: string | null;
+  apiToken: string | null;
   isLoading: boolean;
   isGoogleSigningIn: boolean;
   error: string | null;
@@ -27,6 +28,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [idToken, setIdToken] = useState<string | null>(null);
+  const [apiToken, setApiToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,18 +40,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async function checkExistingSession() {
       try {
         const cachedUser = await getCurrentGoogleUser();
-        if (cachedUser && isMounted) {
-          setUser(cachedUser);
-          setIsLoading(false);
-          return;
-        }
-
         const silentResult = await signInSilently();
-        if (isMounted && silentResult.success && silentResult.user) {
-          setUser(silentResult.user);
-          if (silentResult.idToken) {
-            setIdToken(silentResult.idToken);
-          }
+        const restoredUser =
+          silentResult.success && silentResult.user ? silentResult.user : cachedUser;
+        if (isMounted && restoredUser) {
+          setUser(restoredUser);
+          if (silentResult.idToken) setIdToken(silentResult.idToken);
+          const backendSession = await syncGoogleAuthWithBackend(
+            restoredUser,
+            silentResult.idToken
+          );
+          if (isMounted) setApiToken(backendSession?.data?.token ?? null);
         }
       } catch {
         // Silent sign-in error can be ignored
@@ -79,10 +80,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setIdToken(result.idToken);
         }
 
-        // Asynchronously notify & sync with backend API for server logging
-        syncGoogleAuthWithBackend(result.user, result.idToken).catch((err) => {
-          console.warn('Backend sync warning:', err);
-        });
+        const backendSession = await syncGoogleAuthWithBackend(result.user, result.idToken);
+        setApiToken(backendSession?.data?.token ?? null);
+        if (!backendSession?.data?.token) {
+          console.warn('Backend sync warning: the API session could not be created.');
+        }
       } else if (result.error && !result.cancelled) {
         setError(result.error);
       }
@@ -104,6 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await googleSignOutService();
       setUser(null);
       setIdToken(null);
+      setApiToken(null);
       setError(null);
     } catch (err) {
       console.error('Sign-out error:', err);
@@ -121,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         idToken,
+        apiToken,
         isLoading,
         isGoogleSigningIn,
         error,

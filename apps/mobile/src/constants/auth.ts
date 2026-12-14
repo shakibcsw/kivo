@@ -1,3 +1,5 @@
+import Constants from 'expo-constants';
+
 /**
  * Google OAuth Configuration constants for Kivo Mobile
  *
@@ -18,8 +20,13 @@ export const GOOGLE_AUTH_CONFIG = {
   offlineAccess: true,
 } as const;
 
+const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
+const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
+
 export const API_CONFIG = {
-  baseUrl: 'http://192.168.0.100:5000',
+  // Use the same backend as Web. Expo development builds fall back to the
+  // machine running Metro, avoiding a stale hard-coded LAN address.
+  baseUrl: configuredApiUrl || (expoHost ? `http://${expoHost}:5000` : 'http://192.168.0.100:5000'),
   endpoints: {
     mobileGoogleAuth: '/api/auth/mobile/google',
     logout: '/api/auth/logout',
