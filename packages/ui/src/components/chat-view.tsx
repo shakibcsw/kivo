@@ -5,7 +5,6 @@ import {
   Sparkles,
   ArrowUp,
   ArrowUpRight,
-  Loader2,
   Trash2,
   PanelLeft,
   FilePlus2,
@@ -19,14 +18,17 @@ import { cn } from '../lib/utils';
 import {
   streamAiChat,
   fetchAiChat,
+  type ChatSummary,
   type AiAction,
   type AiActionType,
 } from '../lib/ai-api';
+import type { PageItem } from '../lib/page-api';
 import { AiAvatar } from './ai-avatar';
 import { ConfirmDeleteDialog } from './confirm-delete-dialog';
 
 export interface ChatViewProps {
   chatId?: string | null;
+  onChatStarted?: (chat: ChatSummary) => void;
   onChatCreated?: (newChatId: string) => void;
   onTitleUpdated?: (newTitle: string) => void;
   onDeleteChat?: (chatId: string) => void;
@@ -36,7 +38,7 @@ export interface ChatViewProps {
   showHeader?: boolean;
   isSidebarOpen?: boolean;
   onToggleSidebar?: () => void;
-  onPagesChanged?: (actions: AiAction[]) => void | Promise<void>;
+  onPagesChanged?: (actions: AiAction[]) => void | PageItem[] | Promise<void | PageItem[]>;
 }
 
 interface Message {
@@ -49,9 +51,9 @@ interface Message {
 
 const ACTION_META: Record<AiActionType, { label: string; icon: LucideIcon; color: string }> = {
   created: { label: 'Created', icon: FilePlus2, color: 'text-emerald-500' },
-  updated: { label: 'Updated', icon: PencilLine, color: 'text-blue-500' },
+  updated: { label: 'Updated', icon: PencilLine, color: 'text-[#888888]' },
   deleted: { label: 'Deleted', icon: Trash2, color: 'text-red-500' },
-  found: { label: 'Page', icon: FileText, color: 'text-violet-400' },
+  found: { label: 'Page', icon: FileText, color: 'text-[#888888]' },
 };
 
 function renderInline(text: string): ReactNode[] {
@@ -96,6 +98,7 @@ function renderMessageContent(content: string): ReactNode {
 
 export function ChatView({
   chatId,
+  onChatStarted,
   onChatCreated,
   onTitleUpdated,
   onDeleteChat,
@@ -116,6 +119,7 @@ export function ChatView({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const skipNextChatLoadRef = useRef<string | null>(null);
 
   // Sync currentChatId with props
   useEffect(() => {
@@ -126,6 +130,13 @@ export function ChatView({
   useEffect(() => {
     let isCancelled = false;
     if (currentChatId) {
+      if (skipNextChatLoadRef.current === currentChatId) {
+        skipNextChatLoadRef.current = null;
+        setIsLoading(false);
+        return () => {
+          isCancelled = true;
+        };
+      }
       setIsLoading(true);
       fetchAiChat(currentChatId, token)
         .then((data) => {
@@ -162,7 +173,9 @@ export function ChatView({
 
   // Auto-scroll to bottom of messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Streamed chunks arrive quickly. Re-starting a smooth scroll for every
+    // chunk makes the conversation look like it is drifting while it renders.
+    messagesEndRef.current?.scrollIntoView({ behavior: isLoading ? 'auto' : 'smooth' });
   }, [messages, isLoading]);
 
   // Auto-resize textarea
@@ -203,6 +216,31 @@ export function ChatView({
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const pendingPageActions: AiAction[] = [];
+    let pageRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let pageRefreshChain: Promise<void> = Promise.resolve();
+
+    const flushPageActions = (): Promise<void> => {
+      if (pageRefreshTimer) {
+        clearTimeout(pageRefreshTimer);
+        pageRefreshTimer = null;
+      }
+      if (pendingPageActions.length > 0) {
+        const actions = pendingPageActions.splice(0);
+        pageRefreshChain = pageRefreshChain
+          .then(async () => { await onPagesChanged?.(actions); })
+          .then(() => undefined, () => undefined);
+      }
+      return pageRefreshChain;
+    };
+
+    const schedulePageRefresh = (action: AiAction) => {
+      if (action.type === 'found') return;
+      if (pendingPageActions.some((item) => item.pageId === action.pageId && item.type === action.type)) return;
+      pendingPageActions.push(action);
+      if (pageRefreshTimer) clearTimeout(pageRefreshTimer);
+      pageRefreshTimer = setTimeout(() => { void flushPageActions(); }, 350);
+    };
 
     try {
       const response = await streamAiChat({
@@ -211,14 +249,14 @@ export function ChatView({
         token,
         signal: controller.signal,
         onChat: (chat) => {
-          if (!currentChatId || currentChatId !== chat.id) {
-            setCurrentChatId(chat.id);
-            onChatCreated?.(chat.id);
-          }
+          // The API emits this event as soon as it creates the chat, before
+          // the assistant has finished. Keep the in-flight view mounted until
+          // the final response arrives; navigating now aborts the stream and
+          // the chat reload can overwrite the pending assistant message.
           setTitle(chat.title);
-          onTitleUpdated?.(chat.title);
+          onChatStarted?.(chat);
         },
-        onAction: async (action) => {
+        onAction: (action) => {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m;
@@ -227,7 +265,7 @@ export function ChatView({
               return { ...m, actions: [...currentActions, action] };
             })
           );
-          await onPagesChanged?.([action]);
+          schedulePageRefresh(action);
         },
         onChunk: (textChunk) => {
           setMessages((prev) =>
@@ -242,6 +280,9 @@ export function ChatView({
 
       if (response.chat) {
         if (!currentChatId || currentChatId !== response.chat.id) {
+          // The response has completed and is already persisted. Keep this
+          // rendered conversation instead of fetching it again on the route change.
+          skipNextChatLoadRef.current = response.chat.id;
           setCurrentChatId(response.chat.id);
           onChatCreated?.(response.chat.id);
         }
@@ -260,9 +301,9 @@ export function ChatView({
         })
       );
 
-      if (response.actions?.length) {
-        await onPagesChanged?.(response.actions);
-      }
+      // Flush a pending debounced refresh so the notes tree catches up as soon
+      // as the tool has changed a page, without refetching once per action.
+      await flushPageActions();
     } catch (error) {
       if ((error as any)?.name === 'AbortError') return;
       setMessages((prev) =>
@@ -276,6 +317,7 @@ export function ChatView({
         })
       );
     } finally {
+      await flushPageActions();
       if (abortRef.current === controller) {
         abortRef.current = null;
         setIsLoading(false);
@@ -321,7 +363,7 @@ export function ChatView({
                 <PanelLeft className="size-4" />
               </button>
             )}
-            <Sparkles className="size-3.5 text-violet-400 shrink-0" />
+            <Sparkles className="size-3.5 text-[#888888] shrink-0" />
             <span className="font-semibold text-xs truncate max-w-[280px]">
               {title}
             </span>
@@ -348,7 +390,19 @@ export function ChatView({
       {/* Main Conversation Stream */}
       <div className="flex-1 overflow-y-auto px-4 md:px-8 py-6 select-text">
         <div className="max-w-2xl mx-auto space-y-6">
-          {messages.length === 0 ? (
+          {isLoading && currentChatId && messages.length === 0 ? (
+            <div role="status" aria-label="Loading conversation" className="space-y-7 py-4">
+              {[0, 1, 2].map((row) => (
+                <div key={row} className={cn('flex gap-3.5 animate-pulse', row % 2 ? 'justify-end' : 'justify-start')}>
+                  {row % 2 === 0 && <div className="mt-1 size-7 shrink-0 rounded-full bg-current opacity-[0.07]" />}
+                  <div
+                    className={cn('h-12 max-w-[70vw] rounded-2xl', isDark ? 'bg-white/[0.045]' : 'bg-black/[0.045]')}
+                    style={{ width: `${row === 1 ? 46 : 58 + row * 5}%` }}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : messages.length === 0 ? (
             /* Welcoming Empty State */
             <div className="py-12 flex flex-col items-center text-center space-y-6">
               <div className="size-16 rounded-full flex items-center justify-center overflow-hidden shadow-sm bg-white border border-black/10">
@@ -414,19 +468,22 @@ export function ChatView({
               <div
                 key={msg.id}
                 className={cn(
-                  'flex gap-3.5 animate-in fade-in duration-200',
-                  msg.role === 'user' ? 'justify-end' : 'justify-start'
+                  'flex w-full min-w-0 gap-3.5 animate-in fade-in duration-200',
+                  msg.role === 'user' ? 'justify-end' : 'justify-start',
+                  msg.role === 'assistant' && 'items-start'
                 )}
               >
                 {msg.role === 'assistant' && (
-                  <div className="size-7 rounded-full overflow-hidden bg-white border border-black/10 shrink-0 mt-0.5">
+                  <div className="size-7 mt-0.5 rounded-full overflow-hidden bg-white border border-black/10 shrink-0">
                     <AiAvatar className="size-full object-cover" />
                   </div>
                 )}
 
                 <div
                   className={cn(
-                    'max-w-[85%] rounded-2xl px-4 py-3 text-xs leading-relaxed',
+                    'min-w-0 max-w-[85%] break-words rounded-2xl text-xs leading-relaxed',
+                    msg.role === 'assistant' && !msg.content && isLoading ? 'px-0 py-0' : 'px-4 py-3',
+                    msg.role === 'assistant' && !msg.content && isLoading && 'min-h-7',
                     msg.role === 'user'
                       ? isDark
                         ? 'bg-[#2a2a2a] text-white border border-white/[0.08]'
@@ -512,28 +569,19 @@ export function ChatView({
                   )}
 
                   {/* Text Content */}
-                  <div>{renderMessageContent(msg.content)}</div>
+                  <div aria-live={msg.role === 'assistant' ? 'polite' : undefined}>
+                    {msg.role === 'assistant' && !msg.content && isLoading
+                      ? <span role="status" className={cn('min-h-7 flex items-center text-xs', isDark ? 'text-gray-400' : 'text-gray-500')}>Thinking and working…</span>
+                      : renderMessageContent(msg.content)}
+                    {msg.role === 'assistant' && msg.content && isLoading && msg.id === messages[messages.length - 1]?.id && (
+                      <span className={cn('mt-1 block text-xs', isDark ? 'text-gray-400' : 'text-gray-500')}>
+                        Thinking and working…
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             ))
-          )}
-
-          {/* Loading Indicator */}
-          {isLoading && (
-            <div className="flex gap-3.5 items-center justify-start animate-in fade-in duration-150">
-              <div className="size-7 rounded-full overflow-hidden bg-white border border-black/10 shrink-0">
-                <AiAvatar className="size-full object-cover" />
-              </div>
-              <div
-                className={cn(
-                  'flex items-center gap-2 px-3 py-2 rounded-xl text-xs',
-                  isDark ? 'text-gray-400' : 'text-gray-500'
-                )}
-              >
-                <Loader2 className="size-3.5 animate-spin text-violet-400" />
-                <span>Thinking & working...</span>
-              </div>
-            </div>
           )}
 
           <div ref={messagesEndRef} />
@@ -545,10 +593,10 @@ export function ChatView({
         <div className="max-w-2xl mx-auto">
           <div
             className={cn(
-              'rounded-2xl border p-2 flex items-end gap-2 shadow-sm transition-all focus-within:ring-2 focus-within:ring-violet-500/20',
+              'rounded-2xl border p-2 flex items-end gap-2 shadow-sm transition-all focus-within:ring-2',
               isDark
-                ? 'bg-[#202020] border-white/[0.1] focus-within:border-white/[0.2]'
-                : 'bg-white border-black/[0.1] focus-within:border-black/[0.2]'
+                ? 'bg-[#202020] border-white/[0.1] focus-within:border-white/[0.2] focus-within:ring-white/[0.12]'
+                : 'bg-white border-black/[0.1] focus-within:border-black/[0.2] focus-within:ring-black/[0.1]'
             )}
           >
             <textarea
@@ -571,7 +619,9 @@ export function ChatView({
               className={cn(
                 'size-7 rounded-lg flex items-center justify-center transition-all cursor-pointer shrink-0',
                 input.trim() && !isLoading
-                  ? 'bg-violet-600 text-white hover:bg-violet-500 shadow-xs'
+                  ? isDark
+                    ? 'bg-[#3a3a3a] text-white hover:bg-[#4a4a4a] shadow-xs'
+                    : 'bg-black text-white hover:bg-black/80 shadow-xs'
                   : isDark
                     ? 'bg-white/[0.06] text-gray-600 cursor-not-allowed'
                     : 'bg-black/[0.06] text-gray-400 cursor-not-allowed'

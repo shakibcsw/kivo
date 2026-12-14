@@ -139,8 +139,9 @@ export function AiPromptBox({
       onMouseDown={(e) => e.stopPropagation()}
     >
       <div
+        aria-busy={isLoading}
         className={cn(
-          'flex items-center gap-3 rounded-xl border px-3 py-2.5 shadow-lg',
+          'flex items-center gap-3 rounded-xl border px-3 py-2.5 shadow-lg transition-colors',
           isDark
             ? 'border-white/[0.08] bg-[#202020] text-[#ededed]'
             : 'border-black/[0.08] bg-[#f7f7f5] text-[#1a1a1a]',
@@ -172,31 +173,41 @@ export function AiPromptBox({
           onBlur={() => {
             if (!value.trim() && !isLoading) onClose(false);
           }}
-          className="max-h-[50vh] min-h-6 flex-1 resize-none self-center bg-transparent py-0.5 text-sm leading-6 outline-none placeholder:text-[#6e6e6e]"
+          className="max-h-[50vh] min-h-6 flex-1 resize-none self-center bg-transparent py-0.5 text-sm leading-6 outline-none placeholder:text-[#6e6e6e] disabled:cursor-wait disabled:opacity-75"
         />
 
-        <button
-          type="button"
-          // Keep focus in the textarea so blur-to-close doesn't fire before click
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onSubmit}
-          disabled={!hasText || isLoading}
-          title="Send"
-          className={cn(
-            'flex size-6 shrink-0 items-center justify-center self-center rounded-full transition-colors',
-            hasText && !isLoading
-              ? 'cursor-pointer bg-[#2383e2] text-white hover:bg-[#1b74cc]'
-              : isDark
-                ? 'cursor-not-allowed bg-white/10 text-[#777777]'
-                : 'cursor-not-allowed bg-black/10 text-[#999999]',
-          )}
-        >
-          {isLoading ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
+        {isLoading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={cn(
+              'flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium',
+              isDark ? 'bg-white/[0.07] text-[#b8b8b8]' : 'bg-black/[0.05] text-[#666]',
+            )}
+          >
+            <Loader2 className="size-3.5 animate-spin text-[#2383e2]" />
+            <span>Writing</span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            // Keep focus in the textarea so blur-to-close doesn't fire before click
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onSubmit}
+            disabled={!hasText}
+            title="Send"
+            className={cn(
+              'flex size-6 shrink-0 items-center justify-center self-center rounded-full transition-colors',
+              hasText
+                ? 'cursor-pointer bg-[#2383e2] text-white hover:bg-[#1b74cc]'
+                : isDark
+                  ? 'cursor-not-allowed bg-white/10 text-[#777777]'
+                  : 'cursor-not-allowed bg-black/10 text-[#999999]',
+            )}
+          >
             <ArrowUp className="size-3.5" />
-          )}
-        </button>
+          </button>
+        )}
       </div>
 
       {notice && <p className="mt-1.5 px-1 text-xs text-[#8a8a8a]">{notice}</p>}

@@ -227,7 +227,7 @@ export function CoverPicker({
   return (
     <div
       className={cn(
-        'w-[460px] sm:w-[500px] max-w-[94vw] rounded-xl shadow-2xl border flex flex-col overflow-hidden select-none animate-in fade-in zoom-in-95 duration-150',
+        'w-[460px] sm:w-[500px] max-w-[94vw] max-h-[calc(100dvh-2rem)] rounded-xl shadow-2xl border flex flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-none animate-in fade-in zoom-in-95 duration-150',
         isDark
           ? 'bg-[#202020] text-[#e0e0e0] border-white/10'
           : 'bg-[#ffffff] text-[#1a1a1a] border-black/10'
@@ -322,7 +322,7 @@ export function CoverPicker({
 
       {/* Main Tab Content */}
       {activeTab === 'gallery' && (
-        <div className="p-4 space-y-4 max-h-[380px] overflow-y-auto [scrollbar-width:thin]">
+        <div className="min-h-0 p-4 space-y-4 max-h-[min(380px,calc(100dvh-6rem))] overflow-y-auto overscroll-contain touch-pan-y [scrollbar-width:thin]">
           {/* Section 1: Color & Gradient */}
           <div className="space-y-2">
             <div className="text-[11px] font-semibold text-gray-400 tracking-wide uppercase px-0.5">
@@ -525,7 +525,7 @@ export function CoverPicker({
             )}
           </div>
 
-          <div className="h-[280px] overflow-y-auto pr-1 [scrollbar-width:thin]">
+          <div className="h-[min(280px,calc(100dvh-9rem))] min-h-24 overflow-y-auto overscroll-contain touch-pan-y pr-1 [scrollbar-width:thin]">
             {unsplashLoading ? (
               <div className="h-full flex items-center justify-center">
                 <Loader2 className="size-6 animate-spin text-gray-400" />

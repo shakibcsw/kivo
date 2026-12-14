@@ -14,7 +14,6 @@ import {
   ArrowUp,
   Plus,
   ShieldCheck,
-  Loader2,
   FilePlus2,
   PencilLine,
   Trash2,
@@ -58,14 +57,15 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   actions?: AiAction[];
+  actionBeforeText?: boolean;
   isError?: boolean;
 }
 
 const ACTION_META: Record<AiActionType, { label: string; icon: LucideIcon; color: string }> = {
   created: { label: 'Created', icon: FilePlus2, color: 'text-emerald-500' },
-  updated: { label: 'Updated', icon: PencilLine, color: 'text-blue-500' },
+  updated: { label: 'Updated', icon: PencilLine, color: 'text-[#888888]' },
   deleted: { label: 'Deleted', icon: Trash2, color: 'text-red-500' },
-  found: { label: 'Page', icon: FileText, color: 'text-violet-400' },
+  found: { label: 'Page', icon: FileText, color: 'text-[#888888]' },
 };
 
 /** Renders **bold** segments as React elements (no innerHTML). */
@@ -108,6 +108,57 @@ function renderMessageContent(content: string): ReactNode {
 
     return <div key={index}>{renderInline(line)}</div>;
   });
+}
+
+function renderActionCard(
+  action: AiAction,
+  index: number,
+  isDark: boolean,
+  onNavigateToPage?: (pageId: string) => void
+): ReactNode {
+  const meta = ACTION_META[action.type] || ACTION_META.found;
+  const ActionIcon = meta.icon;
+  const isClickable = action.type !== 'deleted' && Boolean(action.pageId) && Boolean(onNavigateToPage);
+
+  if (isClickable) {
+    return (
+      <button
+        key={`${action.type}_${action.pageId}_${index}`}
+        type="button"
+        onClick={() => onNavigateToPage?.(action.pageId)}
+        className={cn(
+          'group/action flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] text-left transition-colors cursor-pointer w-full',
+          isDark
+            ? 'border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-gray-200 hover:text-white'
+            : 'border-black/[0.08] bg-black/[0.03] hover:bg-black/[0.06] text-gray-800 hover:text-black'
+        )}
+        title={`Open "${action.title || 'Untitled'}"`}
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <ActionIcon className={cn('size-3.5 shrink-0', meta.color)} />
+          <span className="shrink-0 font-medium">{meta.label}:</span>
+          <span className="truncate underline-offset-2 group-hover/action:underline">
+            {action.title || 'Untitled'}
+          </span>
+        </div>
+        <ArrowUpRight className="size-3 shrink-0 opacity-60 group-hover/action:opacity-100" />
+      </button>
+    );
+  }
+
+  return (
+    <div
+      key={`${action.type}_${action.pageId}_${index}`}
+      className={cn(
+        'flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] min-w-0',
+        isDark ? 'border-white/[0.08] bg-white/[0.04]' : 'border-black/[0.08] bg-black/[0.03]'
+      )}
+    >
+      <ActionIcon className={cn('size-3.5 shrink-0', meta.color)} />
+      <span className="shrink-0 font-medium">{meta.label}</span>
+      <span className="truncate opacity-80">{action.title || 'Untitled'}</span>
+    </div>
+  );
 }
 
 /**
@@ -299,6 +350,31 @@ export function AiSidebar({
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const pendingPageActions: AiAction[] = [];
+    let pageRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let pageRefreshChain: Promise<void> = Promise.resolve();
+
+    const flushPageActions = (): Promise<void> => {
+      if (pageRefreshTimer) {
+        clearTimeout(pageRefreshTimer);
+        pageRefreshTimer = null;
+      }
+      if (pendingPageActions.length > 0) {
+        const actions = pendingPageActions.splice(0);
+        pageRefreshChain = pageRefreshChain
+          .then(async () => { await onActions?.(actions); })
+          .then(() => undefined, () => undefined);
+      }
+      return pageRefreshChain;
+    };
+
+    const schedulePageRefresh = (action: AiAction) => {
+      if (action.type === 'found') return;
+      if (pendingPageActions.some((item) => item.pageId === action.pageId && item.type === action.type)) return;
+      pendingPageActions.push(action);
+      if (pageRefreshTimer) clearTimeout(pageRefreshTimer);
+      pageRefreshTimer = setTimeout(() => { void flushPageActions(); }, 350);
+    };
 
     try {
       // Make sure unsaved edits are stored so the AI sees (and doesn't overwrite) the latest text
@@ -319,16 +395,22 @@ export function AiSidebar({
             return [chat, ...filtered];
           });
         },
-        onAction: async (action) => {
+        onAction: (action) => {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId) return m;
               const currentActions = m.actions || [];
               if (currentActions.some((a) => a.pageId === action.pageId && a.type === action.type)) return m;
-              return { ...m, actions: [...currentActions, action] };
+              return {
+                ...m,
+                actions: [...currentActions, action],
+                actionBeforeText: currentActions.length === 0 && !m.content
+                  ? true
+                  : m.actionBeforeText,
+              };
             })
           );
-          await onActions?.([action]);
+          schedulePageRefresh(action);
         },
         onChunk: (textChunk) => {
           setMessages((prev) =>
@@ -355,17 +437,19 @@ export function AiSidebar({
       setMessages((prev) =>
         prev.map((m) => {
           if (m.id !== assistantId) return m;
+          const finalReply = response.reply || m.content || 'Done.';
+          const actions = response.actions?.length ? response.actions : m.actions || [];
+          const actionBeforeText = m.actionBeforeText ?? (!m.content && actions.length > 0);
           return {
             ...m,
-            content: response.reply || m.content || 'Done.',
-            actions: response.actions && response.actions.length > 0 ? response.actions : m.actions,
+            content: finalReply,
+            actions,
+            actionBeforeText,
           };
         })
       );
 
-      if (response.actions?.length) {
-        await onActions?.(response.actions);
-      }
+      await flushPageActions();
     } catch (error) {
       if ((error as any)?.name === 'AbortError') return;
       setMessages((prev) =>
@@ -379,6 +463,7 @@ export function AiSidebar({
         })
       );
     } finally {
+      await flushPageActions();
       if (abortRef.current === controller) {
         abortRef.current = null;
         setIsLoading(false);
@@ -387,7 +472,9 @@ export function AiSidebar({
   };
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Keep streaming output anchored without repeatedly restarting a smooth
+    // animation for each chunk.
+    messagesEndRef.current?.scrollIntoView({ behavior: isLoading ? 'auto' : 'smooth' });
   }, [messages, isLoading]);
 
   return (
@@ -459,7 +546,7 @@ export function AiSidebar({
                   isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.06]'
                 )}
               >
-                <Plus className="size-3.5 text-blue-500 shrink-0" />
+                <Plus className="size-3.5 text-[#888888] shrink-0" />
                 <span>New AI chat</span>
               </button>
 
@@ -650,7 +737,11 @@ export function AiSidebar({
         ) : (
           /* Active Chat Message Stream */
           <div className="space-y-4 pb-2">
-            {messages.map((m) => (
+            {messages.map((m) => {
+              const actionCards = (m.actions || []).map((action, index) =>
+                renderActionCard(action, index, isDark, onNavigateToPage)
+              );
+              return (
               <div
                 key={m.id}
                 className={cn(
@@ -661,15 +752,17 @@ export function AiSidebar({
                 {m.role === 'user' ? (
                   <div
                     className={cn(
-                      'px-3.5 py-2 rounded-2xl max-w-[85%] text-xs',
+                      'min-w-0 px-3.5 py-2 rounded-2xl max-w-[85%] break-words text-xs',
                       isDark ? 'bg-white/10 text-white' : 'bg-black/10 text-black'
                     )}
                   >
                     {m.content}
                   </div>
                 ) : (
-                  <div className="flex items-start gap-2.5 max-w-full min-w-0">
-                    <div className="size-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 overflow-hidden bg-white border border-black/10">
+                  <div className={cn(
+                    'flex w-full items-start gap-2.5 max-w-full min-w-0'
+                  )}>
+                    <div className="size-6 mt-0.5 rounded-full flex items-center justify-center shrink-0 overflow-hidden bg-white border border-black/10">
                       <AiAvatar className="size-full object-cover" />
                     </div>
                     <div
@@ -680,68 +773,32 @@ export function AiSidebar({
                           : isDark ? 'text-[#d4d4d4]' : 'text-[#2e2e2e]'
                       )}
                     >
-                      {renderMessageContent(m.content)}
-                      {m.actions && m.actions.length > 0 && (
-                        <div className="mt-2 flex flex-col gap-1.5">
-                          {m.actions.map((action, index) => {
-                            const meta = ACTION_META[action.type] || ACTION_META.found;
-                            const ActionIcon = meta.icon;
-                            const isClickable = action.type !== 'deleted' && Boolean(action.pageId) && Boolean(onNavigateToPage);
-
-                            if (isClickable) {
-                              return (
-                                <button
-                                  key={`${action.type}_${action.pageId}_${index}`}
-                                  type="button"
-                                  onClick={() => onNavigateToPage?.(action.pageId)}
-                                  className={cn(
-                                    'group/action flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] text-left transition-colors cursor-pointer w-full',
-                                    isDark
-                                      ? 'border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-gray-200 hover:text-white'
-                                      : 'border-black/[0.08] bg-black/[0.03] hover:bg-black/[0.06] text-gray-800 hover:text-black'
-                                  )}
-                                  title={`Open "${action.title || 'Untitled'}"`}
-                                >
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <ActionIcon className={cn('size-3.5 shrink-0', meta.color)} />
-                                    <span className="shrink-0 font-medium">{meta.label}:</span>
-                                    <span className="truncate underline-offset-2 group-hover/action:underline">
-                                      {action.title || 'Untitled'}
-                                    </span>
-                                  </div>
-                                  <ArrowUpRight className="size-3 shrink-0 opacity-60 group-hover/action:opacity-100" />
-                                </button>
-                              );
-                            }
-
-                            return (
-                              <div
-                                key={`${action.type}_${action.pageId}_${index}`}
-                                className={cn(
-                                  'flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] min-w-0',
-                                  isDark ? 'border-white/[0.08] bg-white/[0.04]' : 'border-black/[0.08] bg-black/[0.03]'
-                                )}
-                              >
-                                <ActionIcon className={cn('size-3.5 shrink-0', meta.color)} />
-                                <span className="shrink-0 font-medium">{meta.label}</span>
-                                <span className="truncate opacity-80">{action.title || 'Untitled'}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
+                      {m.actionBeforeText && actionCards.length > 0 && (
+                        <div className="mb-2 flex flex-col gap-1.5">{actionCards}</div>
+                      )}
+                      {m.content ? renderMessageContent(m.content) : null}
+                      {!m.actionBeforeText && actionCards.length > 0 && (
+                        <div className="mt-2 flex flex-col gap-1.5">{actionCards}</div>
+                      )}
+                      {isLoading && m.id === messages[messages.length - 1]?.id && (
+                        <span
+                          role="status"
+                          aria-live="polite"
+                          className={cn(
+                            'block text-[#8e8e8e]',
+                            !m.content && !m.actions?.length && 'min-h-7 flex items-center'
+                          )}
+                        >
+                          Thinking and working…
+                        </span>
                       )}
                     </div>
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
-            {isLoading && (
-              <div className="flex items-center gap-2 text-xs text-[#8e8e8e]">
-                <Loader2 className="size-3.5 animate-spin text-[#0085FF]" />
-                <span>Thinking...</span>
-              </div>
-            )}
             <div ref={messagesEndRef} />
           </div>
         )}

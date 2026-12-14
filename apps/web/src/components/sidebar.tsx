@@ -31,6 +31,7 @@ export interface WebSidebarProps {
   onSelectItem: (id: string) => void;
   onSignOut: () => void;
   pages: PageItem[];
+  isLoadingPages?: boolean;
   selectedPageId: string | null;
   onSelectPage: (page: PageItem) => void;
   onCreatePage: (parentId?: string | null) => void;
@@ -49,6 +50,7 @@ export function WebSidebar({
   onSelectItem,
   onSignOut,
   pages,
+  isLoadingPages = false,
   selectedPageId,
   onSelectPage,
   onCreatePage,
@@ -68,6 +70,17 @@ export function WebSidebar({
 
   const [width, setWidth] = useState<number>(272);
   const [isResizing, setIsResizing] = useState<boolean>(false);
+  const activeTab = activeItem === 'chat' ? 'chat' : 'home';
+  const [expandedTab, setExpandedTab] = useState<'home' | 'chat' | null>(activeTab);
+  const previousActiveTabRef = useRef(activeTab);
+
+  useEffect(() => {
+    if (previousActiveTabRef.current === activeTab) return;
+    previousActiveTabRef.current = activeTab;
+    setExpandedTab(null);
+    const timer = window.setTimeout(() => setExpandedTab(activeTab), 200);
+    return () => window.clearTimeout(timer);
+  }, [activeTab]);
 
   useEffect(() => {
     setMounted(true);
@@ -160,6 +173,8 @@ export function WebSidebar({
 
   const isChatActive = activeItem === 'chat';
   const isHomeActive = !isChatActive;
+  const isChatExpanded = expandedTab === 'chat';
+  const isHomeExpanded = expandedTab === 'home';
 
   const toggleTheme = () => {
     setTheme(isDark ? 'light' : 'dark');
@@ -241,7 +256,7 @@ export function WebSidebar({
               type="button"
               onClick={() => onSelectItem('home')}
               className={`h-8 flex items-center rounded-lg text-xs transition-all duration-200 cursor-pointer ${
-                isHomeActive
+                isHomeExpanded
                   ? isDark
                     ? 'bg-white/[0.12] text-white font-medium px-3 gap-2 shadow-2xs'
                     : 'bg-black/[0.08] text-black font-semibold px-3 gap-2 shadow-2xs'
@@ -252,7 +267,7 @@ export function WebSidebar({
               title="Home"
             >
               <Home className="size-4 shrink-0" />
-              {isHomeActive && <span className="animate-in fade-in duration-150">Home</span>}
+              {isHomeExpanded && <span className="animate-in fade-in duration-150">Home</span>}
             </button>
 
             {/* Chat Tab */}
@@ -260,7 +275,7 @@ export function WebSidebar({
               type="button"
               onClick={() => onSelectItem('chat')}
               className={`h-8 flex items-center rounded-lg text-xs transition-all duration-200 cursor-pointer ${
-                isChatActive
+                isChatExpanded
                   ? isDark
                     ? 'bg-white/[0.12] text-white font-medium px-3 gap-2 shadow-2xs'
                     : 'bg-black/[0.08] text-black font-semibold px-3 gap-2 shadow-2xs'
@@ -271,7 +286,7 @@ export function WebSidebar({
               title="Chat & Ask AI"
             >
               <MessageSquare className="size-4 shrink-0" />
-              {isChatActive && <span className="animate-in fade-in duration-150">Chat</span>}
+              {isChatExpanded && <span className="animate-in fade-in duration-150">Chat</span>}
             </button>
           </div>
 
@@ -280,6 +295,7 @@ export function WebSidebar({
             /* Workspace Pages Tree */
             <PageTree
               pages={pages}
+              isLoading={isLoadingPages}
               selectedId={selectedPageId}
               onSelect={onSelectPage}
               onCreatePage={onCreatePage}
@@ -345,13 +361,6 @@ export function WebSidebar({
                   <p className="text-xs text-[#8e8e8e] dark:text-[#787774] font-normal">
                     No chats yet
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onCreateChat?.()}
-                    className="mt-2 text-[11px] text-blue-500 hover:underline cursor-pointer"
-                  >
-                    Start an AI chat
-                  </button>
                 </div>
               )}
             </div>

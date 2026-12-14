@@ -135,7 +135,7 @@ export function TiptapEditor({
       },
       attributes: {
         class: cn(
-          'prose prose-invert max-w-none focus:outline-none min-h-[calc(100vh-320px)] w-full text-sm leading-relaxed',
+          'prose prose-invert max-w-none focus:outline-none min-h-[120px] w-full text-sm leading-relaxed',
           // Only show placeholder when editor has focus
           '[&:not(.ProseMirror-focused)_*:before]:!content-none [&:not(.ProseMirror-focused)]:before:!content-none',
           // Notion-style block selection highlight when 6-dot handle is clicked
@@ -231,7 +231,7 @@ export function TiptapEditor({
 
   return (
     <div
-      className={cn('w-full min-h-[calc(100vh-320px)] relative cursor-text select-text', className)}
+      className={cn('w-full min-h-[120px] relative cursor-text select-text', className)}
       onClick={() => editor?.commands.focus()}
     >
       <EditorContent editor={editor} />

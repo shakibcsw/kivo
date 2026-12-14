@@ -1,17 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  FileText,
-  PanelLeft,
-  Download,
-  Smile,
-  ImageIcon,
-  Check,
-  X,
-  Move,
-} from 'lucide-react';
-import { PageItem, updatePageInApi, fetchPageByIdFromApi } from '../lib/page-api';
+import { FileText, PanelLeft, Download, Smile, ImageIcon, Check, X, Move } from 'lucide-react';
+import { PageItem, findPageById, updatePageInApi, fetchPageByIdFromApi } from '../lib/page-api';
 import { generateInlineContent, type AiAction } from '../lib/ai-api';
 import { TiptapEditor } from './tiptap-editor';
 import { getPageIcon } from './page-tree';
@@ -30,7 +21,7 @@ export interface PageViewProps {
   isSidebarOpen?: boolean;
   onToggleSidebar?: () => void;
   /** Called when the AI creates, updates or deletes pages. */
-  onPagesChanged?: (actions: AiAction[]) => void | Promise<void>;
+  onPagesChanged?: (actions: AiAction[]) => void | PageItem[] | Promise<void | PageItem[]>;
 }
 
 export function PageView({
@@ -89,18 +80,10 @@ export function PageView({
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (
-        isCoverPickerOpen &&
-        coverPickerRef.current &&
-        !coverPickerRef.current.contains(target)
-      ) {
+      if (isCoverPickerOpen && coverPickerRef.current && !coverPickerRef.current.contains(target)) {
         setIsCoverPickerOpen(false);
       }
-      if (
-        isIconPickerOpen &&
-        iconPickerRef.current &&
-        !iconPickerRef.current.contains(target)
-      ) {
+      if (isIconPickerOpen && iconPickerRef.current && !iconPickerRef.current.contains(target)) {
         setIsIconPickerOpen(false);
       }
     };
@@ -204,26 +187,32 @@ export function PageView({
   // Handle AI sidebar actions (created/updated/deleted pages)
   const handleAiActions = useCallback(
     async (actions: AiAction[]) => {
-      // If current page was updated by the AI, reload its latest fields
-      const currentWasUpdated = actions.some((a) => a.type === 'updated' && a.pageId === page?.id);
-      if (currentWasUpdated && page?.id) {
-        try {
-          const fresh = await fetchPageByIdFromApi(page.id, token);
-          if (fresh) {
-            setTitle(fresh.title || '');
-            setContent(fresh.content || '');
-            setIcon(fresh.icon || null);
-            setCoverImage(fresh.coverImage || null);
-            onPageUpdate?.(fresh);
-          }
-        } catch (err) {
-          console.error('[PageView] Failed to reload page after AI update:', err);
-        }
-      }
+      const changedPages = actions.filter((action) => action.type !== 'found');
+      if (changedPages.length === 0) return;
 
-      // Notify parent tree to refetch/update hierarchy
-      if (onPagesChanged) {
-        await onPagesChanged(actions);
+      // If current page was updated by the AI, reload its latest fields
+      const currentWasUpdated = changedPages.some(
+        (a) => a.type === 'updated' && a.pageId === page?.id
+      );
+
+      // Refresh the tree once and reuse that response to update the open page.
+      const freshPages = await onPagesChanged?.(changedPages);
+      if (currentWasUpdated && page?.id) {
+        let fresh = Array.isArray(freshPages) ? findPageById(freshPages, page.id) : null;
+        if (!fresh) {
+          try {
+            fresh = await fetchPageByIdFromApi(page.id, token);
+          } catch (err) {
+            console.error('[PageView] Failed to reload page after AI update:', err);
+          }
+        }
+        if (fresh) {
+          setTitle(fresh.title || '');
+          setContent(fresh.content || '');
+          setIcon(fresh.icon || null);
+          setCoverImage(fresh.coverImage || null);
+          onPageUpdate?.(fresh);
+        }
       }
     },
     [page?.id, token, onPageUpdate, onPagesChanged]
@@ -255,14 +244,15 @@ export function PageView({
   };
 
   // Repositioning drag handlers
-  const handleRepositionMouseDown = (e: React.MouseEvent) => {
-    if (!isRepositioning) return;
+  const handleRepositionPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isRepositioning || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
     e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
     setDragStartY(e.clientY);
     setStartPosPercent(coverPosition);
   };
 
-  const handleRepositionMouseMove = (e: React.MouseEvent) => {
+  const handleRepositionPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isRepositioning || dragStartY === null || !coverContainerRef.current) return;
     const deltaY = e.clientY - dragStartY;
     const height = coverContainerRef.current.clientHeight || 200;
@@ -272,9 +262,12 @@ export function PageView({
     setCoverPosition(newPos);
   };
 
-  const handleRepositionMouseUp = () => {
+  const handleRepositionPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isRepositioning) {
       setDragStartY(null);
+    }
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
     }
   };
 
@@ -398,7 +391,8 @@ export function PageView({
             No page selected
           </h2>
           <p className="text-xs text-gray-500 leading-relaxed">
-            Select a page from the sidebar or click &ldquo;Add a page&rdquo; to start drafting your ideas.
+            Select a page from the sidebar or click &ldquo;Add a page&rdquo; to start drafting your
+            ideas.
           </p>
         </div>
       </div>
@@ -449,11 +443,9 @@ export function PageView({
                   <PanelLeft className="size-4" />
                 </button>
               )}
-              {icon ? (
-                renderPageIcon(icon, 'size-3.5')
-              ) : (
-                getPageIcon({ ...page, title }, 'size-3.5')
-              )}
+              {icon
+                ? renderPageIcon(icon, 'size-3.5')
+                : getPageIcon({ ...page, title }, 'size-3.5')}
               <span
                 className={cn(
                   'text-xs font-medium truncate max-w-sm',
@@ -472,16 +464,19 @@ export function PageView({
         <div className="flex-1 overflow-y-auto relative">
           {/* Cover Banner Area (Only rendered when page has a cover) */}
           {rawCover ? (
-            <div className="relative w-full h-48 sm:h-56 select-none transition-all group z-10">
+            <div className="relative w-full h-48 sm:h-56 select-none transition-all group">
               {/* Clipped background/image layer */}
               <div
                 ref={coverContainerRef}
-                onMouseDown={handleRepositionMouseDown}
-                onMouseMove={handleRepositionMouseMove}
-                onMouseUp={handleRepositionMouseUp}
+                onPointerDown={handleRepositionPointerDown}
+                onPointerMove={handleRepositionPointerMove}
+                onPointerUp={handleRepositionPointerUp}
+                onPointerCancel={handleRepositionPointerUp}
                 className={cn(
                   'absolute inset-0 overflow-hidden',
-                  isRepositioning ? 'cursor-ns-resize' : 'cursor-default'
+                  isRepositioning
+                    ? 'cursor-grab active:cursor-grabbing touch-none'
+                    : 'cursor-default'
                 )}
                 style={{
                   background: isGradientOrColor ? rawCover! : undefined,
@@ -586,10 +581,7 @@ export function PageView({
 
               {/* Cover Picker Popover anchored to top right */}
               {isCoverPickerOpen && (
-                <div
-                  ref={coverPickerRef}
-                  className="absolute top-12 right-4 z-50 shadow-2xl"
-                >
+                <div ref={coverPickerRef} className="absolute top-12 right-4 z-50 shadow-2xl">
                   <CoverPicker
                     currentCover={coverImage}
                     onSelect={handleCoverChange}
@@ -622,7 +614,9 @@ export function PageView({
                       }}
                       className={cn(
                         'flex items-center gap-1.5 px-2 py-1 rounded text-xs transition-colors cursor-pointer',
-                        isDark ? 'text-gray-400 hover:text-white hover:bg-white/5' : 'text-gray-600 hover:text-black hover:bg-black/5'
+                        isDark
+                          ? 'text-gray-400 hover:text-white hover:bg-white/5'
+                          : 'text-gray-600 hover:text-black hover:bg-black/5'
                       )}
                     >
                       <Smile className="size-3.5" />
@@ -631,10 +625,7 @@ export function PageView({
 
                     {/* Icon Picker Popover when opening from Add Icon */}
                     {isIconPickerOpen && !icon && (
-                      <div
-                        ref={iconPickerRef}
-                        className="absolute top-8 left-0 z-50"
-                      >
+                      <div ref={iconPickerRef} className="absolute top-8 left-0 z-50">
                         <IconPicker
                           currentIcon={icon}
                           onSelect={handleIconChange}
@@ -657,7 +648,9 @@ export function PageView({
                       }}
                       className={cn(
                         'flex items-center gap-1.5 px-2 py-1 rounded text-xs transition-colors cursor-pointer',
-                        isDark ? 'text-gray-400 hover:text-white hover:bg-white/5' : 'text-gray-600 hover:text-black hover:bg-black/5'
+                        isDark
+                          ? 'text-gray-400 hover:text-white hover:bg-white/5'
+                          : 'text-gray-600 hover:text-black hover:bg-black/5'
                       )}
                     >
                       <ImageIcon className="size-3.5" />
@@ -666,10 +659,7 @@ export function PageView({
 
                     {/* Cover Picker Popover when opening from Add Cover */}
                     {isCoverPickerOpen && (
-                      <div
-                        ref={coverPickerRef}
-                        className="absolute top-8 left-0 z-50"
-                      >
+                      <div ref={coverPickerRef} className="absolute top-8 left-0 z-50">
                         <CoverPicker
                           currentCover={coverImage}
                           onSelect={handleCoverChange}
@@ -702,9 +692,7 @@ export function PageView({
                     title="Click to change icon"
                     className={cn(
                       'group relative inline-flex items-center justify-center rounded-2xl p-1 transition-all cursor-pointer select-none text-[64px] sm:text-[76px] leading-none',
-                      isDark
-                        ? 'hover:bg-white/[0.08]'
-                        : 'hover:bg-black/[0.05]'
+                      isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
                     )}
                   >
                     {renderPageIcon(icon, 'size-16 sm:size-20 text-[64px] sm:text-[76px]')}
@@ -712,10 +700,7 @@ export function PageView({
 
                   {/* Icon Picker Popover */}
                   {isIconPickerOpen && (
-                    <div
-                      ref={iconPickerRef}
-                      className="absolute top-full left-0 mt-2 z-50"
-                    >
+                    <div ref={iconPickerRef} className="absolute top-full left-0 mt-2 z-50">
                       <IconPicker
                         currentIcon={icon}
                         onSelect={handleIconChange}
@@ -739,7 +724,7 @@ export function PageView({
                 onKeyDown={handleTitleKeyDown}
                 placeholder="Untitled"
                 className={cn(
-                  'w-full font-serif text-3xl sm:text-4xl font-bold bg-transparent outline-none border-none p-0 tracking-tight leading-tight',
+                  'w-full font-sans text-3xl sm:text-4xl font-bold bg-transparent outline-none border-none p-0 tracking-tight leading-tight',
                   isDark
                     ? 'text-white placeholder:text-gray-600'
                     : 'text-gray-900 placeholder:text-gray-400'
@@ -748,7 +733,7 @@ export function PageView({
             </div>
 
             {/* 5. Tiptap Rich-Text Editor with keyboard navigation back to title */}
-            <div className="flex-1 min-h-[calc(100vh-320px)] w-full pb-20">
+            <div className="w-full">
               <TiptapEditor
                 content={content}
                 onChange={handleContentChange}

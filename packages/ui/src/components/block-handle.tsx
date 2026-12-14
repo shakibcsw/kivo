@@ -8,12 +8,13 @@
  *   [⠿]  – selects the block + opens a block-actions popover
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Extension } from '@tiptap/react';
 import type { Editor } from '@tiptap/react';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import {
+  Check,
   Copy,
   Trash2,
   Plus,
@@ -104,6 +105,20 @@ interface BlockActionsPopoverProps {
   onClose: () => void;
 }
 
+const TURN_INTO_OPTIONS = [
+  { id: 'paragraph', label: 'Text' },
+  { id: 'heading-1', label: 'Heading 1' },
+  { id: 'heading-2', label: 'Heading 2' },
+  { id: 'heading-3', label: 'Heading 3' },
+  { id: 'bulletList', label: 'Bulleted list' },
+  { id: 'orderedList', label: 'Numbered list' },
+  { id: 'taskList', label: 'To-do list' },
+  { id: 'blockquote', label: 'Quote' },
+  { id: 'codeBlock', label: 'Code' },
+] as const;
+
+type TurnIntoType = (typeof TURN_INTO_OPTIONS)[number]['id'];
+
 function BlockActionsPopover({
   isDark,
   anchor,
@@ -112,8 +127,30 @@ function BlockActionsPopover({
   onClose,
 }: BlockActionsPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
+  const submenuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [search, setSearch] = useState('');
   const [pos, setPos] = useState({ top: anchor.top, left: anchor.left });
+  const [submenuAnchor, setSubmenuAnchor] = useState<{ top: number; left: number } | null>(null);
+  const [submenuPos, setSubmenuPos] = useState({ top: 0, left: 0 });
+
+  const clearSubmenuTimer = useCallback(() => {
+    if (submenuTimer.current) clearTimeout(submenuTimer.current);
+    submenuTimer.current = null;
+  }, []);
+
+  const scheduleSubmenuClose = useCallback(() => {
+    clearSubmenuTimer();
+    submenuTimer.current = setTimeout(() => setSubmenuAnchor(null), 140);
+  }, [clearSubmenuTimer]);
+
+  const openTurnInto = useCallback((target: HTMLElement) => {
+    clearSubmenuTimer();
+    const rect = target.getBoundingClientRect();
+    setSubmenuAnchor({ top: rect.top, left: rect.right });
+  }, [clearSubmenuTimer]);
+
+  useEffect(() => () => clearSubmenuTimer(), [clearSubmenuTimer]);
 
   /* Reposition so popover sits to the left (matching Notion) or right if tight */
   useEffect(() => {
@@ -144,10 +181,25 @@ function BlockActionsPopover({
     setPos({ top, left });
   }, [anchor]);
 
+  useLayoutEffect(() => {
+    if (!submenuAnchor) return;
+    const submenu = submenuRef.current;
+    const height = submenu?.getBoundingClientRect().height ?? 320;
+    const width = submenu?.getBoundingClientRect().width ?? 208;
+    const left = submenuAnchor.left + width + 8 <= window.innerWidth - 8
+      ? submenuAnchor.left + 4
+      : Math.max(8, pos.left - width - 6);
+    const top = Math.max(8, Math.min(submenuAnchor.top - 8, window.innerHeight - height - 8));
+    setSubmenuPos({ top, left });
+  }, [submenuAnchor, pos]);
+
   /* Close on outside mousedown / Escape */
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inMainMenu = Boolean(ref.current?.contains(target));
+      const inSubmenu = Boolean(submenuRef.current?.contains(target));
+      if (!inMainMenu && !inSubmenu) {
         onClose();
       }
     };
@@ -201,6 +253,51 @@ function BlockActionsPopover({
     const cur = getNode();
     if (!cur) return;
     editor.chain().focus().deleteRange({ from: nodePos, to: nodePos + cur.nodeSize }).run();
+    onClose();
+  };
+
+  const turnInto = (target: TurnIntoType) => {
+    const current = getNode();
+    if (!current) return;
+    const selection = editor.state.selection;
+    const selectionCoversActive = !selection.empty &&
+      !(selection instanceof NodeSelection) &&
+      selection.from <= nodePos + current.nodeSize && selection.to >= nodePos;
+    const chain = editor.chain().focus();
+
+    // Keep a multi-row text selection. Otherwise target only the row whose
+    // handle opened this menu.
+    const isListItem = current.type.name === 'listItem' || current.type.name === 'taskItem';
+    if (isListItem) {
+      const $item = editor.state.doc.resolve(nodePos + 2);
+      let parentList = '';
+      for (let depth = $item.depth; depth >= 1; depth -= 1) {
+        const name = $item.node(depth).type.name;
+        if (name === 'bulletList' || name === 'orderedList' || name === 'taskList') {
+          parentList = name;
+          break;
+        }
+      }
+      if (parentList === target) {
+        onClose();
+        return;
+      }
+    }
+
+    if (!selectionCoversActive) {
+      const textPosition = nodePos + (isListItem ? 2 : 1);
+      chain.setTextSelection(textPosition);
+    }
+
+    if (isListItem) chain.liftListItem(current.type.name);
+
+    if (target === 'paragraph') chain.setNode('paragraph').run();
+    else if (target.startsWith('heading-')) chain.setNode('heading', { level: Number(target.slice(8)) }).run();
+    else if (target === 'codeBlock') chain.setNode('codeBlock').run();
+    else if (target === 'blockquote') chain.toggleBlockquote().run();
+    else if (target === 'bulletList') chain.toggleBulletList().run();
+    else if (target === 'orderedList') chain.toggleOrderedList().run();
+    else if (target === 'taskList') chain.toggleTaskList().run();
     onClose();
   };
 
@@ -279,6 +376,8 @@ function BlockActionsPopover({
         text,
       )}
       onMouseDown={(e) => e.stopPropagation()}
+      onMouseEnter={clearSubmenuTimer}
+      onMouseLeave={scheduleSubmenuClose}
     >
       {/* Search bar */}
       <div className="px-2 pt-2 pb-1.5">
@@ -308,7 +407,15 @@ function BlockActionsPopover({
               )}
               <button
                 type="button"
-                onClick={action.onClick}
+                onClick={action.id === 'turn-into' ? (e) => openTurnInto(e.currentTarget) : action.onClick}
+                onMouseEnter={action.id === 'turn-into'
+                  ? (e) => openTurnInto(e.currentTarget)
+                  : () => setSubmenuAnchor(null)}
+                onFocus={action.id === 'turn-into'
+                  ? (e) => openTurnInto(e.currentTarget)
+                  : () => setSubmenuAnchor(null)}
+                data-turn-into={action.id === 'turn-into' ? '' : undefined}
+                aria-expanded={action.id === 'turn-into' ? Boolean(submenuAnchor) : undefined}
                 className={cn(
                   'flex w-full items-center gap-2.5 px-3 py-1.5 text-xs transition-colors cursor-pointer',
                   hover,
@@ -338,6 +445,32 @@ function BlockActionsPopover({
           </div>
         )}
       </div>
+      {submenuAnchor && createPortal(
+        <div
+          ref={submenuRef}
+          role="menu"
+          aria-label="Turn into"
+          style={{ position: 'fixed', top: submenuPos.top, left: submenuPos.left, zIndex: 10001, width: 208 }}
+          className={cn('rounded-xl border shadow-2xl overflow-hidden py-1', bg, text, 'animate-in fade-in zoom-in-95 duration-100')}
+          onMouseEnter={clearSubmenuTimer}
+          onMouseLeave={scheduleSubmenuClose}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {TURN_INTO_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitem"
+              onClick={() => turnInto(option.id)}
+              className={cn('flex w-full items-center gap-2 px-3 py-2 text-xs transition-colors', hover)}
+            >
+              <span className="flex-1 text-left">{option.label}</span>
+              {typeLabel === option.label && <Check className="size-3.5 text-blue-500" />}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
     </div>,
     document.body,
   );
@@ -384,7 +517,12 @@ function HandleBar({
       const node = editor.state.doc.nodeAt(nodePos);
       if (node) {
         try {
-          editor.chain().focus().setNodeSelection(nodePos).run();
+          const selection = editor.state.selection;
+          const selectionCoversActive = !selection.empty &&
+            selection.from <= nodePos + node.nodeSize && selection.to >= nodePos;
+          if (!selectionCoversActive) {
+            editor.chain().focus().setNodeSelection(nodePos).run();
+          }
         } catch {
           /* atom */
         }
@@ -562,7 +700,7 @@ export function BlockHandleOverlay({ editor, isDark }: BlockHandleOverlayProps) 
         const domNode = editor.view.nodeDOM(cur.nodePos) as HTMLElement | null;
         if (domNode && domNode.isConnected) {
           const rowRect = domNode.getBoundingClientRect();
-          const inRowVertical = e.clientY >= rowRect.top - 4 && e.clientY <= rowRect.bottom + 4;
+          const inRowVertical = e.clientY >= rowRect.top && e.clientY <= rowRect.bottom;
           const inRowHorizontal = e.clientX >= gutterLeft && e.clientX <= gutterRight;
 
           if (inRowVertical && inRowHorizontal) {
@@ -577,22 +715,53 @@ export function BlockHandleOverlay({ editor, isDark }: BlockHandleOverlayProps) 
       const clampedX = Math.max(editorRect.left + 8, Math.min(e.clientX, editorRect.right - 8));
       const posInfo = editor.view.posAtCoords({ left: clampedX, top: e.clientY });
       if (!posInfo) {
-        return; // Don't hide immediately on empty line margins
+        schedHide();
+        return;
       }
 
       const $pos = editor.view.state.doc.resolve(posInfo.pos);
-      const targetDepth = Math.max(1, $pos.depth > 0 ? 1 : 0);
-      const nodePos = $pos.depth === 0 ? 0 : $pos.before(targetDepth);
+      let targetDepth = 0;
+      for (let depth = $pos.depth; depth >= 1; depth -= 1) {
+        const candidate = $pos.node(depth);
+        if (candidate.type.name === 'listItem' || candidate.type.name === 'taskItem') {
+          targetDepth = depth;
+          break;
+        }
+      }
+      if (!targetDepth) {
+        for (let depth = $pos.depth; depth >= 1; depth -= 1) {
+          if ($pos.node(depth).isTextblock) {
+            targetDepth = depth;
+            break;
+          }
+        }
+      }
+      if (!targetDepth) {
+        schedHide();
+        return;
+      }
+      const nodePos = $pos.before(targetDepth);
+
+      const domNode = editor.view.nodeDOM(nodePos) as HTMLElement | null;
+      if (!domNode || !domNode.isConnected) {
+        schedHide();
+        return;
+      }
+
+      const rect = domNode.getBoundingClientRect();
+      // posAtCoords can return the nearest block when the pointer is in empty
+      // space (especially above the first block). Only show a handle when the
+      // pointer is actually within that block's vertical bounds.
+      if (e.clientY < rect.top || e.clientY > rect.bottom) {
+        schedHide();
+        return;
+      }
 
       if (cur && cur.nodePos === nodePos) {
         clearHide();
         return;
       }
 
-      const domNode = editor.view.nodeDOM(nodePos) as HTMLElement | null;
-      if (!domNode) return;
-
-      const rect = domNode.getBoundingClientRect();
       const firstLineOffset = getFirstLineOffset(domNode);
 
       clearHide();
@@ -651,14 +820,23 @@ export function BlockHandleOverlay({ editor, isDark }: BlockHandleOverlayProps) 
     const node = editor.state.doc.nodeAt(active.nodePos);
     if (!node) return;
     const insertAt = active.nodePos + node.nodeSize;
+    const isListItem = node.type.name === 'listItem' || node.type.name === 'taskItem';
+    const content = isListItem
+      ? {
+          type: node.type.name,
+          attrs: node.attrs,
+          content: [{ type: 'paragraph' }],
+        }
+      : { type: 'paragraph' };
+    const cursorPos = insertAt + (isListItem ? 2 : 1);
     editor
       .chain()
       .focus()
-      .insertContentAt(insertAt, { type: 'paragraph' })
-      .setTextSelection(insertAt + 1)
+      .insertContentAt(insertAt, content)
+      .setTextSelection(cursorPos)
       .run();
     editor.view.dispatch(
-      editor.view.state.tr.insertText('/', insertAt + 1, insertAt + 1),
+      editor.view.state.tr.insertText('/', cursorPos, cursorPos),
     );
     setActive(null);
   }, [editor, active]);

@@ -4,11 +4,8 @@ import { useState } from 'react';
 import {
   ChevronRight,
   ChevronDown,
+  File,
   FileText,
-  Home,
-  Target,
-  PenLine,
-  GraduationCap,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -20,6 +17,7 @@ import { renderPageIcon } from './icon-picker';
 
 export interface PageTreeProps {
   pages: PageItem[];
+  isLoading?: boolean;
   selectedId: string | null;
   onSelect: (page: PageItem) => void;
   onCreatePage: (parentId?: string | null) => void;
@@ -31,25 +29,19 @@ export function getPageIcon(page: PageItem, sizeClass = 'size-4') {
   if (page.icon) {
     return renderPageIcon(page.icon, sizeClass);
   }
-  const title = (page.title || '').toLowerCase();
-
-  if (title === 'home') {
-    return <Home className={cn(sizeClass, 'shrink-0 text-slate-300')} />;
-  }
-  if (title.includes('project')) {
-    return <Target className={cn(sizeClass, 'shrink-0 text-red-400/90')} />;
-  }
-  if (title.includes('article') || title.includes('writing')) {
-    return <PenLine className={cn(sizeClass, 'shrink-0 text-amber-400/90')} />;
-  }
-  if (title.includes('knowledge')) {
-    return <GraduationCap className={cn(sizeClass, 'shrink-0 text-blue-400/90')} />;
-  }
-  return <FileText className={cn(sizeClass, 'shrink-0 text-slate-400')} />;
+  const content = page.content || '';
+  const hasText = content
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .trim().length > 0;
+  const hasEmbeddedContent = /<(img|video|audio|iframe|svg|hr)\b/i.test(content);
+  const Icon = hasText || hasEmbeddedContent ? FileText : File;
+  return <Icon className={cn(sizeClass, 'shrink-0 text-slate-400')} />;
 }
 
 export function PageTree({
   pages,
+  isLoading = false,
   selectedId,
   onSelect,
   onCreatePage,
@@ -186,6 +178,15 @@ export function PageTree({
       {/* Pages Tree or Empty State */}
       {pages.length > 0 ? (
         <div className="space-y-0.5">{renderTree(pages)}</div>
+      ) : isLoading ? (
+        <div role="status" aria-label="Loading pages" className="space-y-2 px-2 py-2">
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="flex h-7 items-center gap-2 animate-pulse">
+              <div className="size-4 rounded bg-current opacity-[0.08]" />
+              <div className="h-2.5 rounded bg-current opacity-[0.08]" style={{ width: `${48 + row * 12}%` }} />
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="px-1 py-1">
           <button
