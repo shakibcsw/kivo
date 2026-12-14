@@ -1,10 +1,15 @@
 import { pageService } from '../page.service';
 import { ApiPage } from '../../types/page';
-import { sanitizeHtml } from '../../utils/htmlSanitizer';
+import { sanitizeHtml, toEditorHtml } from '../../utils/htmlSanitizer';
 import { AiAction } from './types';
 
 const MAX_TITLE_LENGTH = 200;
-const MAX_ICON_LENGTH = 20;
+const MAX_ICON_LENGTH = 50;
+const PAGE_ICON_IDS = new Set(
+  '123 person accessibility chart plus-circle plane alarm message-warning alien gamepad ambulance anchor apple plug waves bridge target package sparkles hand chevron-down-circle arrow-down-circle arrow-down download arrow-left-circle arrow-left arrow-left-to-line arrow-up-right external-link arrow-right-circle arrow-right arrow-right-to-line arrow-down-right corner-down-left corner-down-right arrow-up-circle arrow-up arrow-up-to-line move-horizontal maximize arrow-down-left move-vertical image asterisk banknote paperclip cookie baby tag briefcase credit-card smartphone power luggage party-popper moon qr-code construction circle-dot graduation-cap bath shower-head battery battery-charging zap bed bug wine beer bell bell-off volume-x shield-check bike heart eye headphones bluetooth plane-takeoff ship flame bone book library bookmark bookmark-check radio footprints archive soup coffee heart-pulse brain git-branch home pen file folder calendar clock compass sun cloud music video camera globe search key lock settings flag shield star award smile layers database code terminal send pen-tool'.split(
+    ' '
+  )
+);
 const MAX_READ_CHARS = 40_000;
 const MAX_LISTED_PAGES = 300;
 const MAX_DELETES_PER_REQUEST = 5;
@@ -50,15 +55,22 @@ export const PAGE_TOOL_DECLARATIONS = [
   {
     type: 'function',
     name: 'create_page',
-    description: 'Creates a new page, optionally with initial content, icon emoji, cover image banner URL, nested under a parent page.',
+    description:
+      'Creates a new page, optionally with initial content, a contextually fitting icon, and a relevant direct cover-image URL when one improves the page. Prefer a matching supported Lucide icon id; use an emoji only when no suitable icon exists. Omit optional media when the user opts out or no suitable image URL is known.',
     parameters: {
       type: 'object',
       properties: {
         title: stringProp('Title of the new page.'),
         content_html: stringProp('Initial page content as HTML. Omit for an empty page.'),
-        parent_id: stringProp('Id of the parent page to nest this page under. Omit for a top-level page.'),
-        icon: stringProp('A single emoji to use as the page icon, e.g. "📚" or "🚀". Optional.'),
-        cover_image: stringProp('A URL for the page banner cover image (e.g. from Unsplash). Optional.'),
+        parent_id: stringProp(
+          'Id of the parent page to nest this page under. Omit for a top-level page.'
+        ),
+        icon: stringProp(
+          `Optional. First choose a matching Lucide icon id from the supported list: ${[...PAGE_ICON_IDS].join(', ')}. Use one emoji only if no supported icon fits.`
+        ),
+        cover_image: stringProp(
+          'A relevant direct image URL for the page banner, preferably a suitable Unsplash image when known. Omit if the user opts out or no reliable matching URL is known.'
+        ),
       },
       required: ['title'],
     },
@@ -73,13 +85,18 @@ export const PAGE_TOOL_DECLARATIONS = [
       properties: {
         page_id: stringProp('The id of the page to update.'),
         title: stringProp('New title. Omit to keep the current title.'),
-        icon: stringProp('New emoji icon. Use an empty string to remove the icon. Omit to keep it.'),
-        cover_image: stringProp('New cover image URL for the banner. Use an empty string to remove the cover image. Omit to keep it.'),
+        icon: stringProp(
+          'New supported Lucide icon id or one emoji, preferably a matching Lucide icon. Use an empty string to remove it. Omit to keep it.'
+        ),
+        cover_image: stringProp(
+          'New cover image URL for the banner. Use an empty string to remove the cover image. Omit to keep it.'
+        ),
         content_html: stringProp('HTML content to apply according to content_mode.'),
         content_mode: {
           type: 'string',
           enum: ['append', 'prepend', 'replace'],
-          description: "How to apply content_html. Defaults to 'append'.",
+          description:
+            "Required when content_html is provided. Use 'append' only when adding new content, 'prepend' only when adding content to the beginning, and 'replace' only when rewriting the whole page body.",
         },
       },
       required: ['page_id'],
@@ -95,8 +112,13 @@ export const PAGE_TOOL_DECLARATIONS = [
       properties: {
         page_id: stringProp('The id of the page to edit.'),
         find: stringProp('The exact text to find.'),
-        replace_with: stringProp('The text or HTML to put in its place. Use an empty string to delete the matched text.'),
-        replace_all: { type: 'boolean', description: 'Replace every occurrence instead of only the first. Defaults to false.' },
+        replace_with: stringProp(
+          'The text or HTML to put in its place. Use an empty string to delete the matched text.'
+        ),
+        replace_all: {
+          type: 'boolean',
+          description: 'Replace every occurrence instead of only the first. Defaults to false.',
+        },
       },
       required: ['page_id', 'find', 'replace_with'],
     },
@@ -116,7 +138,7 @@ export const PAGE_TOOL_DECLARATIONS = [
     type: 'function',
     name: 'search_pages',
     description:
-      "Searches pages across the workspace by keyword in their titles and content. Returns matching pages, snippets, and presents clickable buttons to the user.",
+      'Searches pages across the workspace by keyword in their titles and content. Returns matching pages, snippets, and presents clickable buttons to the user.',
     parameters: {
       type: 'object',
       properties: {
@@ -127,7 +149,8 @@ export const PAGE_TOOL_DECLARATIONS = [
   },
 ];
 
-const asString = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+const asString = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
 
 function requirePageId(args: ToolArgs): string | null {
   const id = asString(args.page_id)?.trim();
@@ -181,9 +204,11 @@ function cleanIcon(value: string | undefined): string | null | undefined {
   if (value === undefined) return undefined;
   const icon = value.trim();
   if (!icon) return null;
-  // Icons are emoji only; reject URLs/ids so the model can't smuggle arbitrary strings in.
-  if (icon.length > MAX_ICON_LENGTH || /[a-zA-Z0-9<>/:]/.test(icon)) return undefined;
-  return icon;
+  if (icon.length > MAX_ICON_LENGTH || /[<>/:]/.test(icon)) return undefined;
+  const iconId = icon.toLowerCase().replace(/^lucide:/, '');
+  if (PAGE_ICON_IDS.has(iconId)) return iconId;
+  if (/\p{Extended_Pictographic}/u.test(icon)) return icon;
+  return undefined;
 }
 
 function cleanCoverImage(value: string | undefined): string | null | undefined {
@@ -227,23 +252,41 @@ async function readPage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult> {
 async function createPage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult> {
   const title = cleanTitle(asString(args.title)) ?? 'Untitled';
   const parentId = asString(args.parent_id)?.trim() || null;
+  const rawContent = asString(args.content_html) ?? '';
+  const content = toEditorHtml(rawContent);
+  if (rawContent.trim() && !content.trim()) {
+    return {
+      error:
+        'The page content was empty after editor formatting and sanitization. Regenerate it using supported editor HTML.',
+    };
+  }
 
   if (parentId) {
     const parent = await pageService.getPageById(parentId, ctx.userId);
     if (!parent) return { error: `Parent page "${parentId}" was not found.` };
   }
 
+  const icon = cleanIcon(asString(args.icon));
+  if (icon === undefined) return { error: 'icon must be a supported Lucide icon id or one emoji.' };
+
   const page = await pageService.createPage({
     userId: ctx.userId,
     parentId,
     title,
-    icon: cleanIcon(asString(args.icon)) ?? null,
+    icon: icon ?? null,
     coverImage: cleanCoverImage(asString(args.cover_image)) ?? null,
-    content: sanitizeHtml(asString(args.content_html) ?? ''),
+    content,
   });
 
   recordAction(ctx, { type: 'created', pageId: page.id, title: page.title });
-  return { ok: true, id: page.id, title: page.title, parent_id: page.parentId ?? null };
+  return {
+    ok: true,
+    id: page.id,
+    title: page.title,
+    parent_id: page.parentId ?? null,
+    content_saved: page.content === content,
+    content_char_count: page.content?.length ?? 0,
+  };
 }
 
 async function updatePage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult> {
@@ -260,22 +303,40 @@ async function updatePage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult>
 
   if (args.icon !== undefined) {
     const icon = cleanIcon(asString(args.icon));
-    if (icon === undefined) return { error: 'icon must be a single emoji, or an empty string to remove it.' };
+    if (icon === undefined)
+      return {
+        error:
+          'icon must be a supported Lucide icon id or one emoji, or an empty string to remove it.',
+      };
     updates.icon = icon;
   }
 
   if (args.cover_image !== undefined) {
     const coverImage = cleanCoverImage(asString(args.cover_image));
     if (coverImage === undefined && asString(args.cover_image)?.trim()) {
-      return { error: 'cover_image must be a valid http/https image URL, or empty string to remove it.' };
+      return {
+        error: 'cover_image must be a valid http/https image URL, or empty string to remove it.',
+      };
     }
     updates.coverImage = coverImage ?? null;
   }
 
   const contentHtml = asString(args.content_html);
   if (contentHtml !== undefined) {
-    const mode = asString(args.content_mode) ?? 'append';
-    const html = sanitizeHtml(contentHtml);
+    const mode = asString(args.content_mode);
+    if (!mode) {
+      return {
+        error:
+          "content_mode is required when content_html is provided. Choose append, prepend, or replace based on the user's request.",
+      };
+    }
+    const html = toEditorHtml(contentHtml);
+    if (contentHtml.trim() && !html.trim()) {
+      return {
+        error:
+          'The page content was empty after editor formatting and sanitization. Regenerate it using supported editor HTML.',
+      };
+    }
     const current = existing.content ?? '';
 
     if (mode === 'replace') updates.content = html;
@@ -292,7 +353,18 @@ async function updatePage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult>
   if (!updated) return { error: `Could not update page "${id}".` };
 
   recordAction(ctx, { type: 'updated', pageId: updated.id, title: updated.title });
-  return { ok: true, id: updated.id, title: updated.title, updated_fields: Object.keys(updates) };
+  return {
+    ok: true,
+    id: updated.id,
+    title: updated.title,
+    updated_fields: Object.keys(updates),
+    ...(updates.content !== undefined
+      ? {
+          content_saved: updated.content === updates.content,
+          content_char_count: updated.content?.length ?? 0,
+        }
+      : {}),
+  };
 }
 
 async function replaceInPage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult> {
@@ -302,7 +374,8 @@ async function replaceInPage(args: ToolArgs, ctx: ToolContext): Promise<ToolResu
   const find = asString(args.find);
   const replaceWith = asString(args.replace_with);
   if (!find) return { error: 'find must be a non-empty string.' };
-  if (replaceWith === undefined) return { error: 'replace_with is required (use "" to delete the text).' };
+  if (replaceWith === undefined)
+    return { error: 'replace_with is required (use "" to delete the text).' };
 
   const existing = await pageService.getPageById(id, ctx.userId);
   if (!existing) return { error: `No page found with id "${id}".` };
@@ -310,7 +383,10 @@ async function replaceInPage(args: ToolArgs, ctx: ToolContext): Promise<ToolResu
   const current = existing.content ?? '';
   const occurrences = current.split(find).length - 1;
   if (occurrences === 0) {
-    return { error: 'The text to find was not found in the page. Call read_page and copy the exact text/HTML.' };
+    return {
+      error:
+        'The text to find was not found in the page. Call read_page and copy the exact text/HTML.',
+    };
   }
 
   const replacement = sanitizeHtml(replaceWith);
@@ -323,7 +399,12 @@ async function replaceInPage(args: ToolArgs, ctx: ToolContext): Promise<ToolResu
   if (!updated) return { error: `Could not update page "${id}".` };
 
   recordAction(ctx, { type: 'updated', pageId: updated.id, title: updated.title });
-  return { ok: true, id: updated.id, replaced: replaceAll ? occurrences : 1, occurrences_found: occurrences };
+  return {
+    ok: true,
+    id: updated.id,
+    replaced: replaceAll ? occurrences : 1,
+    occurrences_found: occurrences,
+  };
 }
 
 async function deletePage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult> {
@@ -331,7 +412,9 @@ async function deletePage(args: ToolArgs, ctx: ToolContext): Promise<ToolResult>
   if (!id) return { error: 'page_id is required.' };
 
   if (ctx.deleteCount >= MAX_DELETES_PER_REQUEST) {
-    return { error: `At most ${MAX_DELETES_PER_REQUEST} pages can be deleted per request. Ask the user to confirm and continue in a new message.` };
+    return {
+      error: `At most ${MAX_DELETES_PER_REQUEST} pages can be deleted per request. Ask the user to confirm and continue in a new message.`,
+    };
   }
 
   const tree = await pageService.getPages(ctx.userId);
@@ -360,7 +443,10 @@ async function searchPages(args: ToolArgs, ctx: ToolContext): Promise<ToolResult
     total: matches.length,
     query: queryText,
     pages: matches.map((p) => {
-      const plain = (p.content || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      const plain = (p.content || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       const snippet = plain.length > 200 ? plain.slice(0, 200) + '...' : plain;
       return {
         id: p.id,
@@ -376,7 +462,11 @@ async function searchPages(args: ToolArgs, ctx: ToolContext): Promise<ToolResult
 /**
  * Runs one tool call. Failures are returned as { error } so the model can recover or explain.
  */
-export async function executePageTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+export async function executePageTool(
+  name: string,
+  args: unknown,
+  ctx: ToolContext
+): Promise<ToolResult> {
   const safeArgs: ToolArgs = args && typeof args === 'object' ? (args as ToolArgs) : {};
 
   switch (name) {

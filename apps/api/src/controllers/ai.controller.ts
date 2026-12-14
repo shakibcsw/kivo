@@ -123,11 +123,11 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
           res.write(`data: ${JSON.stringify({ type: 'action', action })}\n\n`);
         },
         onChunk: (chunk) => {
-          const parts = chunk.split(/(\s+)/);
-          for (const part of parts) {
-            if (part) {
-              res.write(`data: ${JSON.stringify({ type: 'chunk', text: part })}\n\n`);
-            }
+          const characters = Array.from(chunk);
+          const chunkSize = 120;
+          for (let index = 0; index < characters.length; index += chunkSize) {
+            const text = characters.slice(index, index + chunkSize).join('');
+            res.write(`data: ${JSON.stringify({ type: 'chunk', text })}\n\n`);
           }
         },
       });

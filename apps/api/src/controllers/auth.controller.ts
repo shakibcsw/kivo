@@ -14,22 +14,33 @@ export const authController = {
   mobileGoogleLogin: asyncHandler(async (req: Request, res: Response) => {
     const { user, idToken } = req.body;
 
-    const email = user?.email || '';
+    const email = typeof user?.email === 'string' ? user.email.trim() : '';
+    const normalizedEmail = email.toLowerCase();
     const name = user?.name || email.split('@')[0] || 'Mobile User';
     const avatar = user?.photo || user?.avatar || '';
-    const id = user?.id || `usr_mob_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const googleId = user?.id || user?.googleId || '';
+    const existingUser = Array.from(users.values()).find(
+      (candidate) =>
+        (googleId && candidate.googleId === googleId) ||
+        (normalizedEmail && candidate.email?.trim().toLowerCase() === normalizedEmail)
+    );
+    const id =
+      existingUser?.id ||
+      googleId ||
+      `usr_mob_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const now = new Date().toISOString();
 
     const appUser: User = {
       id,
-      googleId: user?.id || '',
+      googleId: existingUser?.googleId || googleId,
       email,
-      name,
-      firstName: user?.givenName,
-      lastName: user?.familyName,
-      avatar,
+      name: user?.name || existingUser?.name || name,
+      firstName: user?.givenName || existingUser?.firstName,
+      lastName: user?.familyName || existingUser?.lastName,
+      avatar: avatar || existingUser?.avatar || '',
       provider: 'google',
-      createdAt: new Date().toISOString(),
-      lastLoginAt: new Date().toISOString(),
+      createdAt: existingUser?.createdAt || now,
+      lastLoginAt: now,
     };
 
     users.set(appUser.id, appUser);

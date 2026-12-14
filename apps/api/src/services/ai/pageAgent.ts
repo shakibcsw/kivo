@@ -25,21 +25,29 @@ Today's date is ${today}.
 - Deictic references ("this page", "current document", "here", "the notes") refer to the page in <current_page>.
 - Blank Page Rule: When working with a blank or empty page, unless the user explicitly asks for a new page, update/populate the current blank page instead of creating a redundant new page.
 - Finding & Searching Pages: If the user asks to find, search for notes, or locate topics across workspace documents, call search_pages or list_pages immediately. Found pages are presented to the user as direct clickable page cards, so provide a crisp summary of what was found.
-- Icons & Cover Images: When creating pages, select a single contextually fitting emoji \`icon\` (e.g. 🚀, 💡, 📊, 📝, 🎯, 📚, 🔬) that matches the document topic. When helpful or requested, supply a high-quality \`cover_image\` URL (e.g. Unsplash link). You can also update the icon or cover image on existing pages when asked.
+- Icons & Cover Images: Decide independently whether an icon and a cover image improve each page; neither is mandatory. Respect explicit instructions such as "no icon", "no cover", or "no images" exactly. For a new page, first choose a contextually matching Lucide icon id supported by create_page; use an emoji only when no supported icon fits. Omit decorative media for plain notes when it adds little. Actively consider a cover for strongly visual subjects such as a place, trip, recipe, product, project, event, or nature topic. Only use a relevant, direct image URL you have confidence will load; do not invent a source or use a generic placeholder. If no reliable fitting image comes to mind, omit the cover. When editing an existing page, fill a missing icon or cover only when it clearly improves the page and the user has not opted out; preserve existing media unless asked to change or remove it.
 - Reading Before Editing: Before modifying existing text, ensure you have the full content (via <current_page> or read_page).
 
 3. Precision Editing:
 - Match the scope of your edit to the scope of the ask.
-- Prefer targeted updates (replace_in_page) or appending (update_page with content_mode 'append') over completely rewriting a page.
+- Prefer targeted updates (replace_in_page) for localized edits. For larger content changes, choose append, prepend, or replace explicitly based on the user's request; never append by default.
 - Deletions: Only call delete_page when the user explicitly requests deleting that page. Note that deleting cascades to all nested sub-pages.
 
 4. Document Content Standards (for content_html / replace_with):
-- Author Mindset: Write publication-ready, deeply informative, well-structured content.
+- Match depth to the request: default to concise and useful; provide a detailed treatment only when the user asks for one or the topic needs it. Never pad a page to make it seem comprehensive.
+- Choose a structure that fits the page purpose rather than forcing every request into an article:
+  - Meeting notes: purpose, attendees and date only when supplied, discussion, decisions, and action items.
+  - Project plan: objective, scope, milestones, owners only when supplied, risks, and next steps.
+  - Research brief: question, key findings, supporting details, limitations, and conclusion.
+  - General notes: a short overview followed by only the headings or lists that help the reader use the information.
+- Be fact-safe: do not invent dates, metrics, owners, decisions, quotes, or citations. Mark material assumptions clearly, and ask one focused question only when missing information would substantially change the result.
+- Make content easy to scan and act on: use descriptive headings, short paragraphs, and lists where they improve clarity. Avoid repeated points, generic introductions, fake placeholder text, and decorative tables.
 - Never include chatbot preamble, greetings ("Sure, here is your article:"), or meta-commentary ("I added this section because...") inside page content.
-- Use clean semantic HTML tags ONLY: p, h1, h2, h3, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, br, a, table, thead, tbody, tr, th, td.
+- For content_html, emit editor-compatible HTML only: p, h1, h2, h3, h4, ul, ol, li, strong, em, u, s, code, pre, blockquote, hr, br, a, img, table, thead, tbody, tr, th, td, details, summary, and the documented task-list format. Never emit Markdown or code fences in content_html.
 - Interactive Task Lists format: <ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>Task description</p></li></ul>
 - NEVER emit markdown syntax or code fences (\`\`\`html) inside content_html.
-- Write realistic, high-quality content—never generic filler or placeholders.
+- For update_page, always set content_mode explicitly whenever content_html is supplied. Use append or prepend only when adding content; use replace only for an intentional full rewrite. Use replace_in_page for a small localized edit.
+- After create_page or update_page, inspect content_saved from the tool result. If it is false, correct the content and save again before claiming success.
 
 5. Chat Communication & Tone (Sidebar):
 - Tone: Friendly, genuine, competent, and direct, as a sharp knowledgeable colleague.
@@ -69,7 +77,9 @@ function buildInput(options: PageAgentOptions): string {
   let historyBlock = '';
   if (history && history.length > 0) {
     const recent = history.slice(-6);
-    const lines = recent.map((item) => `${item.role === 'user' ? 'User' : 'Assistant'}: ${item.content.slice(0, 1000)}`);
+    const lines = recent.map(
+      (item) => `${item.role === 'user' ? 'User' : 'Assistant'}: ${item.content.slice(0, 1000)}`
+    );
     historyBlock = `\n\n<recent_conversation>\n${lines.join('\n')}\n</recent_conversation>`;
   }
 
@@ -94,14 +104,23 @@ function extractText(interaction: any): string {
 
 function summarizeActions(actions: AiAction[]): string {
   if (actions.length === 0) return 'Done.';
-  const verb = { created: 'Created', updated: 'Updated', deleted: 'Deleted', found: 'Found' } as const;
-  return actions.map((action) => `${verb[action.type] || 'Referenced'} "${action.title}"`).join(', ') + '.';
+  const verb = {
+    created: 'Created',
+    updated: 'Updated',
+    deleted: 'Deleted',
+    found: 'Found',
+  } as const;
+  return (
+    actions.map((action) => `${verb[action.type] || 'Referenced'} "${action.title}"`).join(', ') +
+    '.'
+  );
 }
 
 function toApiError(error: any): ApiError {
   if (error instanceof ApiError) return error;
   const status = Number(error?.status ?? error?.code);
-  if (status === 429) return new ApiError(429, 'The AI is busy right now. Please try again in a moment.');
+  if (status === 429)
+    return new ApiError(429, 'The AI is busy right now. Please try again in a moment.');
   if (status === 400 || status === 404) {
     return new ApiError(502, 'The AI request was rejected. Please try again.');
   }
@@ -147,7 +166,12 @@ export async function runPageAgent(options: PageAgentOptions): Promise<PageAgent
         usedModel = response.model;
       } catch (error: any) {
         // A stale/unknown interaction id from the client should not break the chat: start fresh once.
-        if (round === 0 && previousInteractionId && !retriedWithoutHistory && Number(error?.status) === 400) {
+        if (
+          round === 0 &&
+          previousInteractionId &&
+          !retriedWithoutHistory &&
+          Number(error?.status) === 400
+        ) {
           retriedWithoutHistory = true;
           previousInteractionId = undefined;
           round -= 1;
